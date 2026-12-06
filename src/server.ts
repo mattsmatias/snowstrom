@@ -21,7 +21,7 @@ import { loadArena } from './game/battle.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.14';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-07.15';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));

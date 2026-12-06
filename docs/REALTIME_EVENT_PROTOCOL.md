@@ -12,7 +12,7 @@ Protocol version: **1** (`hello.v`). A client on another version is asked to ref
 |---|---|---|
 | `hello {v}` | `welcome {v, server}` | first packet |
 | `acc_register {name,email,pass,char}` / `acc_login {email,pass}` / `acc_resume {token}` | `auth_ok {user, prof, save, token}` or `auth_fail {why}` | log in (no guests in production) |
-| | `m_none` or `m_start {rejoin:true…}` | after login: no running match, or back into my match |
+| | `m_none` | after login: I am not in any match (a lost connection takes the player out of the match) |
 | `acc_logout` | (socket closes) | forget the token on the server |
 | `save {data}` | | non-valuable progress (settings, badge view); protected keys are ignored |
 | | `prof {p}` | the server's crowns, heroes, effects, wins, points, counters |
@@ -39,13 +39,13 @@ Protocol version: **1** (`hello.v`). A client on another version is asked to ref
 | Client → server | Server → client |
 |---|---|
 | `q_join {mode}`, `q_leave` | `q {mode, players, need, startIn}` (startIn −1 = left the queue) |
-| | `m_start {id, mode, arena, size, you, slots, time, rejoin?}` |
+| | `m_start {id, mode, arena, size, you, slots, time}` |
 | `bi {a:'move'|'throw'|'pick', x?, y?}` | `ms {id, time, cd, sc, ot, c[], b[], ev[]}` 15×/s |
 | | `m_end {id, sc, win, tb, stats[]}` |
 
 `ms.c[i]` = `[id,x,y,state,dir,faceX,hp,balls,alive,t,flash,inv,hitT,upT,maxB,moving]`,
 `ms.b[i]` = `[id,owner,team,x,y,dx,dy,dist,range]`, events: `['puff',x,y,n,col]`, `['hit',victim,by]`,
-`['ko',victim,by]`, `['pick',id]`, `['up',id]`, `['ot']`.
+`['ko',victim,by]`, `['pick',id]`, `['up',id]`, `['ot']`, `['gone',id]` (a player left the match).
 
 ## Tournament
 

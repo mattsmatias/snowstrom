@@ -9,7 +9,7 @@ Date: 2026-12-06 · Server 2026-12-06.14
 | `test/party.ts` | invite, pending, accept, member cannot invite, decline, expired invite, no join without invite, queue together, same team, after match, member leaves by queueing, kick, leader offline | 15 / 15 |
 | `test/tour.ts` | bracket, no re-roll, 3 rounds, no double start, bracket before result, crowns +1 / +2 / +4, finish, new tournament | all OK |
 | `test/partytour.ts` | party plays the tournament together, both get the result, member's win crown and final bonus | 4 / 4 |
-| `test/rejoin.ts` | back in the same place, snapshots, moves, reward after comeback, quitter not put back, no reward for quitting | 8 / 8 |
+| `test/leave.ts` | connection lost → character gone for others and from snapshots, not put back after login, no result / reward; quit → gone at once; last player leaves → match closed | 7 / 7 |
 | `test/social.ts` | friend request / accept / remove, presence, messages (links blocked, only friends, offline delivery, history, read), report, weekly prizes (places, crowns, counter, paid once) | 18 / 18 |
 | `test/maint.ts` | only moderators, players sent out, no login, moderator stays, login again after | 6 / 6 |
 
@@ -17,7 +17,7 @@ Date: 2026-12-06 · Server 2026-12-06.14
 - Same match: same id, same score, positions within 5 px.
 - Tournament from the gate to the champion screen.
 - Party: invite window → Join → shared queue window → same team.
-- Reconnect: socket closed mid-match → back in; page reload mid-match → back in; results at the end.
+- A player closes the game mid-match: the other player sees the character disappear (6 → 5 characters), match goes on.
 - Friends: add from profile → request badge → accept → private chat both ways.
 - Gate walk-in: the other player is seen walking into the 3v3 gate.
 No page errors in any run.

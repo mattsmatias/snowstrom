@@ -19,8 +19,7 @@ Date: 2026-12-06 · Server 2026-12-06.14
   row with a unique `(player, ref)`: a retried or replayed packet cannot pay or charge twice.
 * `crowns >= 0` is a table constraint: a purchase that would go below zero fails.
 * Prices live on the server (`game/accounts.ts`); a price sent by the client is ignored.
-* Match rewards come from the server's own match result; a player who quits gets nothing, a player who dropped still
-  gets the result. Weekly prizes are written to `week_prizes` (primary key week+place): paid once.
+* Match rewards come from the server's own match result; a player who quits or drops out gets nothing. Weekly prizes are written to `week_prizes` (primary key week+place): paid once.
 * Protected save keys (crowns, heroes, wins, tournament, server counters …) cannot be overwritten by the client's `save`.
 
 ## Gameplay

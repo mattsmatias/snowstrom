@@ -37,5 +37,5 @@ PORT=8090 npx tsx src/server.ts          # memory store (no database), guests of
 Useful env: `MATCH_SECONDS=8` (short matches), `ALLOW_GUESTS=1`, `TOUR_TEST_WIN=1`, `TEST_HOOKS=1`, `PERF_LOG=1`.
 
 Tests (each against a fresh local server): `npx tsx test/accounts.ts`, `party.ts`, `tour.ts` (`TOUR_TEST_WIN=1`),
-`partytour.ts`, `rejoin.ts` (`MATCH_SECONDS=20`), `social.ts` (`TEST_HOOKS=1`), `maint.ts` (`ALLOW_GUESTS=1 MOD_KEY=…`),
+`partytour.ts`, `leave.ts` (`MATCH_SECONDS=25`), `social.ts` (`TEST_HOOKS=1`), `maint.ts` (`ALLOW_GUESTS=1 MOD_KEY=…`),
 `match.ts`, `load2.ts`.

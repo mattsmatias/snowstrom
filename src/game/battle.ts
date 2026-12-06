@@ -124,6 +124,12 @@ export class Battle {
   forfeit(uid: number) { const c = this.chars.find(x => x.owner === uid); if (c) { c.uid = null; c.owner = null; } }
   /** a dropped player is back: they take their place over from the bot */
   reclaim(uid: number) { const c = this.chars.find(x => x.owner === uid); if (!c) return null; c.uid = uid; c.path = []; c.qMove = null; return c; }
+  /** a player left the match (quit or lost the connection): the character leaves the arena at once, nobody plays it */
+  remove(uid: number) {
+    const i = this.chars.findIndex(c => c.uid === uid || c.owner === uid); if (i < 0) return null;
+    const [c] = this.chars.splice(i, 1); this.ev.push(['gone', c.id]); return c;
+  }
+  get humans() { return this.chars.filter(c => c.uid !== null).length; }
   /** the places as the clients get them in m_start */
   slots() { return this.chars.map(c => ({ team: c.team, slot: c.slot, uid: c.owner, name: c.name, ch: c.ch, skin: c.skin })); }
 

@@ -46,8 +46,9 @@ Server version 2026-12-06.14 · Protocol 1
 * Clients send intentions (`bi`: move / throw / pick); the server validates them against the simulation.
 * Other players are interpolated between snapshots with a short extrapolation; my own walk is predicted.
 * Result (`m_end`) comes from the server; rewards go through `match_reward()` once per player per match.
-* Dropped connection: a bot plays the place until the player logs in again, then they take it back (`rejoin`).
-  Quitting on purpose gives the place up (no reward, no return).
+* A player who quits or loses the connection leaves the match at once: their character disappears for everyone
+  (`gone` event), nobody plays it, they get no result and cannot come back into that match. If no players are left
+  the match ends without results. In the tournament, the team leader leaving loses the round.
 
 ## Tournament
 

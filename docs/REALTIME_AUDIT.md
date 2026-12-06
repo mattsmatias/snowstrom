@@ -36,7 +36,7 @@ Status legend: **WORKING** (server-authoritative or server-relayed, tested with 
 | Match simulation 30 Hz, snapshots 15 Hz | WORKING | |
 | Same clock, score and result for all | WORKING | |
 | Snowball pouch online | WORKING | server gives the 5 balls and takes the pouch |
-| Quit vs dropped connection | WORKING | quit: bot keeps the place, no reward; dropped: back in on login (also after a reload) |
+| Player leaves mid-match (quit or connection lost) | WORKING | character leaves at once for everyone, no result, no coming back; empty match closes |
 | Tournament | WORKING | server bracket, real server matches, overtime + hits tiebreak, bonuses once |
 | Party (beacon) | WORKING | invite / answer / kick / leave / mode; queue together, same team; tournament together |
 | Rewards (crowns, wins, points) | WORKING | database functions, once per player per match |

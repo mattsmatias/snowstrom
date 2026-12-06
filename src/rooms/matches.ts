@@ -66,15 +66,23 @@ class MatchRoom {
     else if (pk.a === 'throw' && pk.x !== undefined && pk.y !== undefined) this.battle.cmdThrow(c, pk.x, pk.y);
     else if (pk.a === 'pick') this.battle.cmdPick(c);
   }
-  /** left on purpose (back to the lobby): a bot takes the place for good */
+  /** a player left (back to the lobby, or the connection was lost): their character leaves the match for good */
   leave(s: Session) {
     const u = s.user; if (!u || this.members.get(u.id) !== s) return;
-    this.members.delete(u.id); this.battle.forfeit(u.id); if (s.room === this) s.room = null;
+    this.members.delete(u.id); if (s.room === this) s.room = null;
+    if (this.ended) return;
+    const c = this.battle.remove(u.id);
+    if (c) console.log(`[match] ${u.name} left ${this.battle.id}`);
+    // tournament: the team's leader leaving loses the round (no escaping a losing match)
+    if (this.mode === 'tour' && c && c.team === 0 && c.slot === 0) { this.finish(1); return; }
+    if (!this.battle.humans) this.finish(-2);      // no players left: the match ends without results
   }
-  /** connection lost: a bot plays on, the place waits for the player */
-  drop(s: Session) {
-    const u = s.user; if (!u || this.members.get(u.id) !== s) return;
-    this.members.delete(u.id); this.battle.release(u.id); if (s.room === this) s.room = null;
+  drop(s: Session) { this.leave(s); }
+  /** end now: w = winning team (1 = the opponents), -2 = nobody left, no results */
+  private finish(w: number) {
+    if (this.ended) return; this.ended = true; clearInterval(this.iv);
+    if (w !== -2) { this.onDecided?.(w); this.send({ h: 'm_end', id: this.battle.id, sc: this.battle.score, win: w, tb: false, stats: this.battle.stats() }); }
+    setTimeout(() => { for (const x of this.members.values()) if (x.room === this) x.room = null; this.members.clear(); this.mm.done(this); }, 1000);
   }
   get live() { return !this.ended; }
 }
