@@ -22,9 +22,13 @@ class MatchRoom {
     this.iv = setInterval(() => this.tick(), TICK * 1000);
   }
   send(pk: S2C) { const m = JSON.stringify(pk); for (const s of this.members.values()) if (s.ws.readyState === 1) s.ws.send(m); }
+  private tickMs: number[] = [];
   private tick() {
+    const t0 = performance.now();
     const b = this.battle; b.step(TICK);
     if (++this.n % 2 === 0 || b.over) this.send({ h: 'ms', id: b.id, ...b.snapshot() });
+    this.tickMs.push(performance.now() - t0);
+    if (process.env.PERF_LOG && this.tickMs.length >= 300) { const v = this.tickMs.sort((x, y) => x - y); console.log(`[perf] ${b.id} tick avg ${(v.reduce((x, y) => x + y, 0) / v.length).toFixed(2)} ms p95 ${v[Math.floor(v.length * .95)].toFixed(2)} ms max ${v[v.length - 1].toFixed(2)} ms`); this.tickMs = []; }
     if (b.over && !this.ended) {
       this.ended = true;
       const w = b.score[0] > b.score[1] ? 0 : b.score[1] > b.score[0] ? 1 : -1;
