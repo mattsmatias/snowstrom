@@ -23,7 +23,7 @@ export function loadArena(id: string, file: string) {
 export interface Slot { team: 0 | 1; slot: number; uid: number | null; name: string; ch: string; skin: string }
 interface Ball { id: number; owner: number; team: number; x: number; y: number; sx: number; sy: number; dx: number; dy: number; dist: number; range: number; dead: boolean }
 interface Char {
-  id: number; slot: number; team: 0 | 1; uid: number | null; name: string; ch: string; skin: string;
+  id: number; slot: number; team: 0 | 1; uid: number | null; owner: number | null; name: string; ch: string; skin: string;
   x: number; y: number; dir: number; faceX: number; path: [number, number][]; state: 'idle' | 'walk' | 'throw' | 'pick' | 'down';
   t: number; hp: number; balls: number; maxB: number; alive: boolean; respawn: number; inv: number; flash: number; hitT: number; upT: number;
   throwTarget: [number, number] | null; thrown: boolean; qMove: [number, number] | null;
@@ -46,7 +46,7 @@ export class Battle {
     this.time = Number(process.env.MATCH_SECONDS) || (size === 5 ? MATCH_TIME_5 : MATCH_TIME);   // MATCH_SECONDS: short matches for tests
     for (const s of slots) {
       const p = this.spawnPoint(s.team, s.slot);
-      this.chars.push({ id: s.team * 5 + s.slot, slot: s.slot, team: s.team, uid: s.uid, name: s.name, ch: s.ch, skin: s.skin,
+      this.chars.push({ id: s.team * 5 + s.slot, slot: s.slot, team: s.team, uid: s.uid, owner: s.uid, name: s.name, ch: s.ch, skin: s.skin,
         x: p[0], y: p[1], dir: s.team === 0 ? 1 : 3, faceX: s.team === 0 ? 1 : -1, path: [], state: 'idle', t: 0, hp: MAX_HP, balls: MAX_BALLS, maxB: MAX_BALLS,
         alive: true, respawn: 0, inv: 0, flash: 0, hitT: 0, upT: 0, throwTarget: null, thrown: false, qMove: null,
         ai: { think: rnd(0, .4), cool: rnd(.6, 1.4), repath: 0, dodge: 0 }, hits: 0, kos: 0, throws: 0 });
@@ -118,7 +118,14 @@ export class Battle {
     c.path = []; c.state = 'pick'; c.t = 0; return true;
   }
   /** a player left the match: a bot plays on in that place */
+  /** a player dropped (connection lost): a bot plays on in that place until they come back */
   release(uid: number) { const c = this.char(uid); if (c) c.uid = null; }
+  /** a player quit: the place is the bot's for good (no coming back, no reward) */
+  forfeit(uid: number) { const c = this.chars.find(x => x.owner === uid); if (c) { c.uid = null; c.owner = null; } }
+  /** a dropped player is back: they take their place over from the bot */
+  reclaim(uid: number) { const c = this.chars.find(x => x.owner === uid); if (!c) return null; c.uid = uid; c.path = []; c.qMove = null; return c; }
+  /** the places as the clients get them in m_start */
+  slots() { return this.chars.map(c => ({ team: c.team, slot: c.slot, uid: c.owner, name: c.name, ch: c.ch, skin: c.skin })); }
 
   private puff(x: number, y: number, n = 9, col = '') { this.ev.push(['puff', Math.round(x), Math.round(y), n, col]); }
   private releaseBall(c: Char) {
@@ -241,5 +248,5 @@ export class Battle {
     this.tiebreak = true;
     return this.thits[0] !== this.thits[1] ? (this.thits[0] > this.thits[1] ? 0 : 1) : (Math.random() < .5 ? 0 : 1);
   }
-  stats() { return this.chars.map(c => ({ id: c.id, uid: c.uid, team: c.team, hits: c.hits, kos: c.kos, throws: c.throws })); }
+  stats() { return this.chars.map(c => ({ id: c.id, uid: c.owner, team: c.team, hits: c.hits, kos: c.kos, throws: c.throws })); }
 }

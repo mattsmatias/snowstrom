@@ -18,7 +18,7 @@ import { loadArena } from './game/battle.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.12';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.13';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,7 @@ const mm = new Matchmaker(s => lobby.enter(s), s => lobby.leave(s));
 lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
-const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties;
+const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties; mm.sessionOf = uid => online.get(uid);
 let guestId = 1_000_000_000;                 // guest ids never collide with database ids
 
 const http = createServer((req, res) => {
@@ -87,7 +87,8 @@ wss.on('connection', (ws, req) => {
 
   ws.on('close', () => {
     sessions.delete(s);
-    s.room?.leave(s); mm.drop(s);
+    if (s.room && 'drop' in s.room) (s.room as unknown as { drop(s: Session): void }).drop(s); else s.room?.leave(s);
+    mm.drop(s);
     if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); }
   });
   ws.on('error', () => ws.terminate());
@@ -180,12 +181,13 @@ async function authPacket(s: Session, pk: C2S) {
   const b = row.mod ? null : banFor(row.name, s.ip);
   if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => s.ws.close(4002, 'banned'), 200); return; }
   if (!token && pk.h !== 'login_guest') { token = newToken(); await store.sessionAdd(tokenHash(token), row.id, SESSION_DAYS).catch(() => {}); }
-  const old = online.get(row.id); if (old && old !== s) { old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
+  const old = online.get(row.id); if (old && old !== s) { if (old.room && 'drop' in old.room) (old.room as unknown as { drop(s: Session): void }).drop(old); else old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
   const prof = profileOf(row);
   s.prof = prof; s.token = token;
   s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false };
   online.set(row.id, s); void store.seen(row.id).catch(() => {});
   s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
+  if (!mm.rejoin(s)) s.send({ h: 'm_none' });   // back into a match I dropped out of, or: no match running for me
   if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
 }
 /** the server's values after a change: crowns, heroes, effects, … */

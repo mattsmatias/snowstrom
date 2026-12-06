@@ -42,10 +42,12 @@ class MatchRoom {
       this.send({ h: 'm_end', id: b.id, sc: b.score, win: w, tb: b.tiebreak, stats: b.stats() });
       // rewards: the server's result, paid once per player per match (the database refuses a second time)
       for (const st of b.stats()) {
-        if (st.uid === null) continue; const s = this.members.get(st.uid); if (!s || !s.prof) continue;
+        if (st.uid === null) continue;                  // bots and players who quit
+        const s = this.members.get(st.uid) ?? this.mm.sessionOf(st.uid);   // a player who dropped still gets the result
         const res = w < 0 ? 'draw' : w === st.team ? 'win' : 'loss', ch = b.chars.find(c => c.id === st.id)!.ch;
         void store.matchReward(st.uid, { match: b.id, mode: this.mode, s0: b.score[0], s1: b.score[1], team: st.team, result: res, hits: st.hits, kos: st.kos, char: ch, week: weekKey() })
-          .then(() => this.mm.profileChanged(s)).catch(e => console.warn('[reward]', e.message));
+          
+          .then(() => { const cur = this.mm.sessionOf(st.uid!); if (cur) void this.mm.profileChanged(cur); }).catch(e => console.warn('[reward]', e.message));
       }
       clearInterval(this.iv);
       setTimeout(() => { for (const s of this.members.values()) if (s.room === this) s.room = null; this.members.clear(); this.mm.done(this); }, 1000);
@@ -59,10 +61,17 @@ class MatchRoom {
     else if (pk.a === 'throw' && pk.x !== undefined && pk.y !== undefined) this.battle.cmdThrow(c, pk.x, pk.y);
     else if (pk.a === 'pick') this.battle.cmdPick(c);
   }
+  /** left on purpose (back to the lobby): a bot takes the place for good */
   leave(s: Session) {
+    const u = s.user; if (!u || this.members.get(u.id) !== s) return;
+    this.members.delete(u.id); this.battle.forfeit(u.id); if (s.room === this) s.room = null;
+  }
+  /** connection lost: a bot plays on, the place waits for the player */
+  drop(s: Session) {
     const u = s.user; if (!u || this.members.get(u.id) !== s) return;
     this.members.delete(u.id); this.battle.release(u.id); if (s.room === this) s.room = null;
   }
+  get live() { return !this.ended; }
 }
 
 export class Matchmaker {
@@ -72,6 +81,7 @@ export class Matchmaker {
   closed = false;   // no new matches (server about to restart)
   profileChanged: (s: Session) => Promise<void> = async () => {};
   parties: Parties | null = null;
+  sessionOf: (uid: number) => Session | undefined = () => undefined;
   constructor(private toLobby: (s: Session) => void, private fromLobby: (s: Session) => void) {
     setInterval(() => this.tick(), 250);
   }
@@ -170,14 +180,32 @@ export class Matchmaker {
     const room = new MatchRoom(this, battle, 'tour');
     t.playing = id;
     room.onDecided = w => {
-      const bonus = T.resolve(s, t, id, w === 0, [battle.score[0], battle.score[1]], () => void this.profileChanged(s));
-      s.send({ h: 't_state', t: T.view(t), bonus, match: id });
+      const cur = this.sessionOf(u.id) ?? s;
+      const bonus = T.resolve(cur, t, id, w === 0, [battle.score[0], battle.score[1]], () => void this.profileChanged(this.sessionOf(u.id) ?? s));
+      cur.send({ h: 't_state', t: T.view(t), bonus, match: id });
     };
     this.rooms.add(room);
     this.fromLobby(s); room.members.set(u.id, s); s.room = room;
     s.send({ h: 'm_start', id, mode: 'tour', arena: ARENA.tour, size: 3, you: { team: 0, slot: 0 }, slots, time: battle.time, opp: opp.n, round: t.round });
     if (s.prof && s.prof.ballBoost > 0) void store.usePouch(u.id).then(ok => { if (ok) { battle.pouch(u.id); void this.profileChanged(s); } }).catch(() => {});
     console.log(`[tour] ${id} round ${t.round} for ${u.name}`);
+  }
+  /** after a login: back into my running match, if I dropped out of one */
+  rejoin(s: Session) {
+    const u = s.user!;
+    for (const r of this.rooms) {
+      if (!r.live || !r.battle.chars.some(c => c.owner === u.id)) continue;
+      const old = r.members.get(u.id); if (old && old !== s) r.drop(old);
+      const c = r.battle.reclaim(u.id); if (!c) continue;
+      this.leaveQueue(s, true);
+      if (s.room && s.room !== r) s.room.leave(s);
+      r.members.set(u.id, s); s.room = r;
+      const b = r.battle;
+      s.send({ h: 'm_start', id: b.id, mode: r.mode, arena: b.arena, size: b.size, you: { team: c.team, slot: c.slot }, slots: b.slots(), time: b.time, rejoin: true });
+      console.log(`[match] ${u.name} back in ${b.id}`);
+      return true;
+    }
+    return false;
   }
   done(r: MatchRoom) { this.rooms.delete(r); }
   drop(s: Session) { this.leaveQueue(s, true); }
