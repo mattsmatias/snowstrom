@@ -18,11 +18,16 @@ export type C2S =
   | { h: 'st'; s: PlayerState }                                // what others should see on me: effect, afk, cocoa cup
   | { h: 'mod_auth'; key: string }
   | { h: 'act'; a: ActKind; d: ActData }                       // used a lobby object: everyone plays the same animation
+  | { h: 'tr_open' }                                           // I'm at the hidden treasure: open it
+  | { h: 'mod'; c: ModCmd; who?: string; min?: number; text?: string }   // moderator tools
   | { h: 'sync' }                                              // send me the whole room again (tab came back from the background)
   | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
   | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
+export type ModCmd = 'warn' | 'mute' | 'unmute' | 'kick' | 'ban' | 'unban' | 'roommsg' | 'warnroom' | 'lock' | 'unlock' | 'shut' | 'open' | 'kickall' | 'close';
+export interface TreasureView { on: boolean; x: number; y: number; left: number; open?: boolean; by?: number; name?: string; n?: number; gone?: boolean }
+export interface RoomState { snow: number; lockLeft: number; tr: TreasureView | null }
 export type ActKind = 'hoop' | 'snow' | 'cocoa' | 'vend' | 'beacon';
 export type ActData = Record<string, number | boolean>;
 export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean; dir?: number; fx?: number }   // dir/fx: which way an idle player faces
@@ -49,7 +54,7 @@ export type S2C =
   | { h: 'welcome'; v: number; server: string }
   | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean } }
   | { h: 'auth_fail'; why: string }
-  | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout }  // full room state on enter
+  | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout; rs: RoomState }  // full room state on enter
   | { h: 'player_in'; p: PlayerView }
   | { h: 'player_out'; id: number }
   | { h: 'moved'; id: number; x: number; y: number; path: [number, number][] }
@@ -59,7 +64,11 @@ export type S2C =
   | { h: 'st'; id: number; s: PlayerState }
   | { h: 'layout'; L: Layout; by: string }
   | { h: 'acted'; id: number; a: ActKind; d: ActData }
-  | { h: 'update'; inSec: number }             // a new game version is on the website: everyone counts down together, then reloads
+  | { h: 'update'; inSec: number }
+  | { h: 'tr'; t: TreasureView }               // hidden treasure appeared / was opened / disappeared (same for everyone)
+  | { h: 'modded'; c: ModCmd; who?: string; by: string; min?: number; text?: string; until?: number }   // a moderator acted: everyone shows it
+  | { h: 'kicked'; why: 'kick' | 'ban' | 'close'; min?: number }   // you were removed by a moderator
+  | { h: 'modflag'; id: number; mod: boolean }             // a new game version is on the website: everyone counts down together, then reloads
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key
   | { h: 'restart'; inSec: number }            // server restarting soon (the client already shows this)

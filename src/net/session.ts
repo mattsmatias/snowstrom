@@ -78,6 +78,15 @@ export function parsePacket(raw: string): C2S | null {
       return { h: 'layout', L: out };
     }
     case 'sync': return { h: 'sync' };
+    case 'tr_open': return { h: 'tr_open' };
+    case 'mod': {
+      const C = ['warn', 'mute', 'unmute', 'kick', 'ban', 'unban', 'roommsg', 'warnroom', 'lock', 'unlock', 'shut', 'open', 'kickall', 'close'];
+      if (!C.includes(o.c)) return null;
+      if (o.who !== undefined && !str(o.who, 20)) return null;
+      if (o.min !== undefined && !(o.min === -1 || num(o.min, 1, 60 * 24 * 365))) return null;
+      if (o.text !== undefined && !str(o.text, 120)) return null;
+      return { h: 'mod', c: o.c, who: o.who, min: o.min, text: o.text };
+    }
     case 'act': {
       if (!['hoop', 'snow', 'cocoa', 'vend', 'beacon'].includes(o.a)) return null;
       const d = o.d && typeof o.d === 'object' && !Array.isArray(o.d) ? o.d : {}, out: any = {}, keys = Object.keys(d);
