@@ -7,15 +7,16 @@ import { dirname, join } from 'node:path';
 import { Session, parsePacket, PROTOCOL, type User } from './net/session.js';
 import type { C2S } from './net/protocol.js';
 import { Lobby, CHARS } from './rooms/lobby.js';
-import { useTicket, dbEnabled } from './db/db.js';
-import { banFor, banMinutes } from './game/mod.js';
+import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
+import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, SAVE_PROTECTED, heroOwned, clientProfile, weekKey, buy } from './game/accounts.js';
+import { banFor, banMinutes, bans } from './game/mod.js';
 import { Matchmaker } from './rooms/matches.js';
 import { loadArena } from './game/battle.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
-const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
+const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.9';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.10';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,7 @@ const lobby = new Lobby(join(here, '..', 'data', 'lobby_grid.json'));
 loadArena('arena3', join(here, '..', 'data', 'arena3.json'));
 loadArena('arena5', join(here, '..', 'data', 'arena5.json'));
 const mm = new Matchmaker(s => lobby.enter(s), s => lobby.leave(s));
+lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 let guestId = 1_000_000_000;                 // guest ids never collide with database ids
@@ -33,7 +35,7 @@ const http = createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 
-const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 4096 });
+const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 65536 });
 
 wss.on('connection', (ws, req) => {
   const origin = req.headers.origin ?? '';
@@ -54,26 +56,11 @@ wss.on('connection', (ws, req) => {
       s.helloOk = true; s.send({ h: 'welcome', v: PROTOCOL, server: NAME }); return;
     }
     if (pk.h === 'ping') { s.send({ h: 'pong', t: pk.t }); return; }
-    if (!s.user) {
-      let user: User | null = null;
-      if (pk.h === 'login') {
-        const row = await useTicket(pk.ticket);
-        if (row && row.banned_until && new Date(row.banned_until) > new Date()) { s.send({ h: 'auth_fail', why: 'banned' }); return; }
-        if (row) user = { id: row.id, name: row.name, char: row.char, skin: row.skin, crowns: row.crowns, mod: row.mod, guest: false };
-      } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
-        const char = pk.char && CHARS.includes(pk.char) ? pk.char : CHARS[Math.floor(Math.random() * CHARS.length)];
-        const name = (pk.name ?? '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 14) || `Guest${(guestId % 10000)}`;
-        const mod = MOD_KEY.length >= 12 && pk.modKey === MOD_KEY;
-        user = { id: ++guestId, name, char, skin: pk.skin && /^[a-z0-9_]{1,24}$/.test(pk.skin) ? pk.skin : 'perus', crowns: 0, mod, guest: true };
-        if (mod) console.log(`[mod] ${name} logged in as moderator`);
-      }
-      if (!user) { s.send({ h: 'auth_fail', why: pk.h === 'login' ? 'ticket' : 'guests_off' }); return; }
-      { const b = user.mod ? null : banFor(user.name, s.ip); if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => ws.close(4002, 'banned'), 200); return; } }
-      s.user = user; online.set(user.id, s);
-      s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
-      if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });   // joined during a restart countdown
-      return;
-    }
+    if (!s.user) { await authPacket(s, pk); return; }
+    if (pk.h === 'acc_logout') { if (s.token) await store.sessionDel(tokenHash(s.token)).catch(() => {}); s.close('logged_out'); return; }
+    if (pk.h === 'buy') { await buyPacket(s, pk); return; }
+    if (pk.h === 'save') { if (s.prof) { const d: Record<string, unknown> = { ...pk.data }; for (const k of SAVE_PROTECTED) delete d[k]; s.prof.save = d; saveSoon(s); } return; }
+    if (pk.h === 'top') { const rows = await store.top(pk.kind, weekKey(), 50).catch(() => []); s.send({ h: 'top', kind: pk.kind, rows }); return; }
     if (pk.h === 'mod_auth') {
       const ok = MOD_KEY.length >= 12 && pk.key === MOD_KEY;
       if (ok) { s.user.mod = true; lobby.setMod(s.user.id); console.log(`[mod] ${s.user.name} is now a moderator`); }
@@ -145,4 +132,66 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
   setTimeout(() => { for (const s of sessions) s.ws.close(1012, 'restart'); http.close(); process.exit(0); }, 1500);
 });
 
-http.listen(PORT, () => console.log(`[snowstorm] ${NAME} on :${PORT}  db=${dbEnabled() ? 'supabase' : 'off'}  guests=${ALLOW_GUESTS ? 'on' : 'off'}`));
+// ---- accounts ----
+const tries = new Map<string, { n: number; at: number }>();   // login attempts per IP
+function tooMany(ip: string) { const now = Date.now(), t = tries.get(ip); if (!t || now - t.at > 300_000) { tries.set(ip, { n: 1, at: now }); return false; } t.n++; return t.n > 10; }
+async function authPacket(s: Session, pk: C2S) {
+  let row: PlayerRow | null = null, token = '';
+  try {
+    if (pk.h === 'acc_register') {
+      if (tooMany(s.ip)) { s.send({ h: 'auth_fail', why: 'slow_down' }); return; }
+      const name = pk.name.trim(), email = pk.email.trim().toLowerCase();
+      if (!NAME_RE.test(name)) { s.send({ h: 'auth_fail', why: 'bad_name' }); return; }
+      if (!EMAIL_RE.test(email)) { s.send({ h: 'auth_fail', why: 'bad_email' }); return; }
+      if (pk.pass.length < 6) { s.send({ h: 'auth_fail', why: 'short_pass' }); return; }
+      if (await store.byEmail(email)) { s.send({ h: 'auth_fail', why: 'email_taken' }); return; }
+      if (await store.nameTaken(name)) { s.send({ h: 'auth_fail', why: 'name_taken' }); return; }
+      row = await store.create({ name, email, passHash: await hashPass(pk.pass), char: STARTERS.includes(pk.char) ? pk.char : 'ruska' });
+      console.log(`[acc] new player ${row.id} ${name}`);
+    } else if (pk.h === 'acc_login') {
+      if (tooMany(s.ip)) { s.send({ h: 'auth_fail', why: 'slow_down' }); return; }
+      const r = await store.byEmail(pk.email.trim().toLowerCase());
+      if (!r || !(await checkPass(pk.pass, r.passHash))) { s.send({ h: 'auth_fail', why: 'wrong_login' }); return; }
+      row = r;
+    } else if (pk.h === 'acc_resume') {
+      const id = await store.sessionGet(tokenHash(pk.token)); if (id) row = await store.byId(id);
+      if (!row) { s.send({ h: 'auth_fail', why: 'session_expired' }); return; }
+      token = pk.token;
+    } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
+      // local tests: a throwaway account in the memory store
+      const n = (pk.name ?? '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 14) || 'Test' + Math.floor(Math.random() * 1e4);
+      row = (await store.byEmail(n.toLowerCase() + '@test.local')) ?? await store.create({ name: (await store.nameTaken(n)) ? n + Math.floor(Math.random() * 99) : n, email: n.toLowerCase() + '@test.local', passHash: 'x', char: pk.char && CHARS.includes(pk.char) ? pk.char : 'ruska' });
+      if (MOD_KEY.length >= 12 && pk.modKey === MOD_KEY) memoryStore?.setMod(row.id);
+      row = await store.byId(row.id);
+    } else { s.send({ h: 'auth_fail', why: 'login_needed' }); return; }
+  } catch (e) { console.warn('[acc] error', (e as Error).message); s.send({ h: 'auth_fail', why: 'error' }); return; }
+  if (!row) return;
+  const b = row.mod ? null : banFor(row.name, s.ip);
+  if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => s.ws.close(4002, 'banned'), 200); return; }
+  if (!token && pk.h !== 'login_guest') { token = newToken(); await store.sessionAdd(tokenHash(token), row.id, SESSION_DAYS).catch(() => {}); }
+  const old = online.get(row.id); if (old && old !== s) { old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
+  const prof = profileOf(row);
+  s.prof = prof; s.token = token;
+  s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false };
+  online.set(row.id, s); void store.seen(row.id).catch(() => {});
+  s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
+  if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
+}
+/** the server's values after a change: crowns, heroes, effects, … */
+export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = s.user.mod || r.mod; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
+async function buyPacket(s: Session, pk: Extract<C2S, { h: 'buy' }>) {
+  if (!s.user || !s.prof) return;
+  const r = await store.byId(s.user.id); if (!r) return;
+  const res = await buy(r, pk.kind, pk.id, s.user.id + ':' + pk.ref);
+  if (!res.ok) s.send({ h: 'notice', key: 'buy_' + res.why });
+  await sendProfile(s);
+}
+const saveTimers = new WeakMap<Session, NodeJS.Timeout>();
+function saveSoon(s: Session) { if (saveTimers.has(s)) return; saveTimers.set(s, setTimeout(() => { saveTimers.delete(s); if (s.user && s.prof) void store.setSave(s.user.id, s.prof.save).catch(e => console.warn('[save]', e.message)); }, 3000)); }
+export { heroOwned };
+
+// bans and the lobby layout survive restarts (database)
+void store.bans().then(list => { for (const b of list) if (b.name) bans.set(b.name.toLowerCase(), { until: b.until ? Date.parse(b.until) : -1, ip: b.ip ?? '' }); }).catch(e => console.warn('[bans]', e.message));
+void store.layoutGet('lobby').then(L => { if (L) { lobby.layout = L as never; lobby.layoutSet = true; } }).catch(() => {});
+
+http.listen(PORT, () => console.log(`[snowstorm] ${NAME} on :${PORT}  db=${store.kind}  guests=${ALLOW_GUESTS ? 'on' : 'off'}`));

@@ -8,7 +8,14 @@ export const PROTOCOL = 1;
 export type C2S =
   | { h: 'hello'; v: number }                                  // first packet: protocol version
   | { h: 'login'; ticket: string }                             // SSO ticket from the website
-  | { h: 'login_guest'; name?: string; char?: string; skin?: string; modKey?: string } // only when the server runs with ALLOW_GUESTS; modKey = MOD_KEY makes a moderator
+  | { h: 'login_guest'; name?: string; char?: string; skin?: string; modKey?: string } // local tests only (no database)
+  | { h: 'acc_register'; name: string; email: string; pass: string; char: string }
+  | { h: 'acc_login'; email: string; pass: string }
+  | { h: 'acc_resume'; token: string }                          // "remember me" token from an earlier login
+  | { h: 'acc_logout' }
+  | { h: 'buy'; kind: 'hero' | 'fx' | 'pouch'; id: string; ref: string }   // ref: unique per purchase, a retry with the same ref is not charged again
+  | { h: 'save'; data: Record<string, unknown> }               // non-valuable progress (badges, settings)
+  | { h: 'top'; kind: 'all' | 'week' }
   | { h: 'room_enter'; room: 'lobby'; x?: number; y?: number }   // where I already stand (used if it is on the floor)
   | { h: 'walk'; x: number; y: number; path?: [number, number][] }   // walk to a point; path = the exact route the client walks (everyone follows the same one)
   | { h: 'chat'; text: string }
@@ -55,7 +62,9 @@ export interface PlayerView {
 
 export type S2C =
   | { h: 'welcome'; v: number; server: string }
-  | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean } }
+  | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean }; prof?: unknown; save?: unknown; token?: string }
+  | { h: 'prof'; p: unknown }                     // the server's values of my crowns, heroes, effects, wins, …
+  | { h: 'top'; kind: string; rows: { name: string; char: string; score: number; wins: number; matches: number }[] }
   | { h: 'auth_fail'; why: string }
   | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout; rs: RoomState }  // full room state on enter
   | { h: 'player_in'; p: PlayerView }

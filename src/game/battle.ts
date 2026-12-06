@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 
 export const BALL_SPEED = 460, MAX_RANGE = 470, OVERSHOOT = 70, HIT_R = 14, WALK_SPEED = 118,
-  MAX_BALLS = 3, MAX_HP = 3, MATCH_TIME = 120, MATCH_TIME_5 = 180, RESPAWN = 3, COUNTDOWN = 2.2;
+  MAX_BALLS = 3, MAX_HP = 3, MATCH_TIME = 120, MATCH_TIME_5 = 180, RESPAWN = 3, COUNTDOWN = 6;   // 6 s: players walk through the arena door first, "READY…" shows for the last 2.2 s
 const PICK_END = 0.95, THROW_RELEASE = 0.30, THROW_END = 0.56;
 const DIRV = [[1, 0], [.707, .707], [0, 1], [-.707, .707], [-1, 0], [-.707, -.707], [0, -1], [.707, -.707]];
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -227,5 +227,7 @@ export class Battle {
       ev,
     };
   }
+  /** a 5-ball snowball pouch for this player (bought in the lobby) */
+  pouch(uid: number) { const c = this.char(uid); if (c) { c.maxB = 5; c.balls = 5; } }
   stats() { return this.chars.map(c => ({ id: c.id, uid: c.uid, team: c.team, hits: c.hits, kos: c.kos, throws: c.throws })); }
 }

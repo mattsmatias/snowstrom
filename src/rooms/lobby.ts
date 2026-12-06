@@ -4,7 +4,8 @@ import { Grid, type Pt } from '../game/grid.js';
 import { chatCheck } from '../game/chat.js';
 import type { C2S, PlayerView, PlayerState, S2C, Layout } from '../net/protocol.js';
 import type { Session } from '../net/session.js';
-import { logChat, saveLook } from '../db/db.js';
+import { store } from '../db/store.js';
+import { heroOwned } from '../game/accounts.js';
 import { bans } from '../game/mod.js';
 import type { TreasureView, RoomState } from '../net/protocol.js';
 
@@ -39,6 +40,10 @@ export class Lobby {
     setInterval(() => this.tick(1 / 20), 50);
     setInterval(() => this.trTick(), 1000);
   }
+
+  /** set by the server: tell a player their new crowns / items */
+  profileChanged: (s: Session) => Promise<void> = async () => {};
+  private trSeq = 0;
 
   get count() { return this.players.size; }
 
@@ -84,6 +89,9 @@ export class Lobby {
     if (Math.hypot(p.x - t.x, (p.y - t.y) * 1.4) > 130) return;   // must stand at it (a little slack for the walk)
     t.open = true; t.by = s.user!.id; t.name = s.user!.name; t.n = trRoll();
     this.broadcast({ h: 'tr', t: { ...t, left: 0 } });
+    // the prize is paid here, once (ref = this treasure)
+    const ref = `treasure:${process.pid}:${++this.trSeq}:${t.x}:${t.y}`, n = t.n;
+    void store.award(s.user!.id, n, 'treasure', ref).then(() => this.profileChanged(s)).catch(e => console.warn('[treasure]', e.message));
     setTimeout(() => { if (this.tr === t) { this.tr = null; this.trNext = nextTr(); } }, 2600);
   }
 
@@ -98,6 +106,7 @@ export class Lobby {
     const u = s.user!; if (!u.mod) { s.send({ h: 'notice', key: 'no_rights' }); return; }
     const now = Date.now(), t = this.byName(pk.who), until = pk.min === -1 ? -1 : now + (pk.min ?? 5) * 60_000;
     const tell = (x: Omit<Extract<S2C, { h: 'modded' }>, 'h' | 'by'>) => this.broadcast({ h: 'modded', by: u.name, ...x });
+    void store.modLog(u.name, pk.c, pk.who ?? null, { min: pk.min, text: pk.text }).catch(() => {});
     switch (pk.c) {
       case 'warn': if (t) t.s.send({ h: 'modded', c: 'warn', who: t.s.user!.name, by: u.name }); s.send({ h: 'notice', key: t ? 'done' : 'not_here' }); return;
       case 'mute': if (!pk.who) return; this.mutes.set(pk.who.toLowerCase(), until); if (t) t.typing = false; tell({ c: 'mute', who: pk.who, min: pk.min }); return;
@@ -106,11 +115,12 @@ export class Lobby {
       case 'ban': {
         if (!pk.who) return;
         bans.set(pk.who.toLowerCase(), { until, ip: t ? t.s.ip : '' });
+        void store.banAdd({ name: pk.who, ip: t ? t.s.ip : null, until: until === -1 ? null : new Date(until).toISOString(), by: u.name }).catch(() => {});
         tell({ c: 'ban', who: pk.who, min: pk.min });
         if (t && !t.s.user!.mod) this.kick(t, 'ban', pk.min);
         return;
       }
-      case 'unban': if (!pk.who) return; bans.delete(pk.who.toLowerCase()); tell({ c: 'unban', who: pk.who }); return;
+      case 'unban': if (!pk.who) return; bans.delete(pk.who.toLowerCase()); void store.banDel(pk.who).catch(() => {}); tell({ c: 'unban', who: pk.who }); return;
       case 'roommsg': case 'warnroom': tell({ c: pk.c, text: (pk.text ?? '').slice(0, 120) }); return;
       case 'lock': this.lockUntil = now + 5 * 60_000; tell({ c: 'lock', until: 5 * 60_000 }); return;
       case 'unlock': this.lockUntil = 0; tell({ c: 'unlock' }); return;
@@ -184,7 +194,6 @@ export class Lobby {
         if (!r.ok) { if (r.why) s.send({ h: 'notice', key: r.why }); return; }
         p.typing = false;
         this.broadcast({ h: 'said', id: u.id, text: r.txt });
-        if (!u.guest) void logChat(u.id, 'lobby', r.txt);
         return;
       }
       case 'act':
@@ -200,9 +209,11 @@ export class Lobby {
         if (!u.mod) { s.send({ h: 'notice', key: 'no_rights' }); s.send({ h: 'layout', L: this.layout, by: '' }); return; }
         this.layout = pk.L; this.layoutSet = true;
         this.broadcast({ h: 'layout', L: this.layout, by: u.name }, u.id);
+        void store.layoutSet('lobby', this.layout as never).catch(e => console.warn('[layout]', e.message));
         return;
       }
       case 'st': {
+        if (pk.s.efx && s.prof && !s.prof.fx.includes(pk.s.efx)) delete pk.s.efx;   // only effects you own
         Object.assign(p.st, pk.s);
         this.broadcast({ h: 'st', id: u.id, s: p.st }, u.id);
         return;
@@ -210,11 +221,12 @@ export class Lobby {
       case 'typing': if (p.typing !== pk.on) { p.typing = pk.on; this.broadcast({ h: 'typing', id: u.id, on: pk.on }, u.id); } return;
       case 'emote': if (EMOTES.has(pk.e)) this.broadcast({ h: 'emoted', id: u.id, e: pk.e }); return;
       case 'look': {
-        // TODO when inventory is in the database: check the player owns this skin
         if (!CHARS.includes(pk.char) || !/^[a-z0-9_]{1,24}$/.test(pk.skin)) return;
+        if (s.prof && !heroOwned(s.prof, pk.char)) { s.send({ h: 'notice', key: 'not_owned' }); return; }   // heroes you haven't bought
+        if (pk.skin !== 'perus' && s.prof && !s.prof.unlocked.includes(pk.char + ':' + pk.skin)) return;
         u.char = pk.char; u.skin = pk.skin;
         this.broadcast({ h: 'looked', id: u.id, char: u.char, skin: u.skin });
-        if (!u.guest) void saveLook(u.id, u.char, u.skin);
+        if (s.prof) { s.prof.char = pk.char; s.prof.skins = { ...s.prof.skins, [pk.char]: pk.skin }; void store.setLook(u.id, pk.char, s.prof.skins, (p.st.efx as string) ?? s.prof.fxOn).catch(() => {}); }
         return;
       }
     }

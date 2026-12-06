@@ -5,6 +5,8 @@ import { Battle, type Slot } from '../game/battle.js';
 import type { C2S, S2C } from '../net/protocol.js';
 import type { Session } from '../net/session.js';
 import { CHARS } from './lobby.js';
+import { store } from '../db/store.js';
+import { weekKey } from '../game/accounts.js';
 
 export type Mode = '3v3' | '5v5';
 const SIZE: Record<Mode, number> = { '3v3': 3, '5v5': 5 };
@@ -33,6 +35,13 @@ class MatchRoom {
       this.ended = true;
       const w = b.score[0] > b.score[1] ? 0 : b.score[1] > b.score[0] ? 1 : -1;
       this.send({ h: 'm_end', id: b.id, sc: b.score, win: w, stats: b.stats() });
+      // rewards: the server's result, paid once per player per match (the database refuses a second time)
+      for (const st of b.stats()) {
+        if (st.uid === null) continue; const s = this.members.get(st.uid); if (!s || !s.prof) continue;
+        const res = w < 0 ? 'draw' : w === st.team ? 'win' : 'loss', ch = b.chars.find(c => c.id === st.id)!.ch;
+        void store.matchReward(st.uid, { match: b.id, mode: this.mode, s0: b.score[0], s1: b.score[1], team: st.team, result: res, hits: st.hits, kos: st.kos, char: ch, week: weekKey() })
+          .then(() => this.mm.profileChanged(s)).catch(e => console.warn('[reward]', e.message));
+      }
       clearInterval(this.iv);
       setTimeout(() => { for (const s of this.members.values()) if (s.room === this) s.room = null; this.members.clear(); this.mm.done(this); }, 1000);
     }
@@ -56,6 +65,7 @@ export class Matchmaker {
   private rooms = new Set<MatchRoom>();
   private seq = 0;
   closed = false;   // no new matches (server about to restart)
+  profileChanged: (s: Session) => Promise<void> = async () => {};
   constructor(private toLobby: (s: Session) => void, private fromLobby: (s: Session) => void) {
     setInterval(() => this.tick(), 250);
   }
@@ -107,6 +117,7 @@ export class Matchmaker {
       room.members.set(u.id, s); s.room = room;
       const me = slots.find(sl => sl.uid === u.id)!;
       s.send({ h: 'm_start', id, mode, arena: ARENA[mode], size: N, you: { team: me.team, slot: me.slot }, slots, time: room.battle.time });
+      if (s.prof && s.prof.ballBoost > 0) void store.usePouch(u.id).then(ok => { if (ok) { room.battle.pouch(u.id); void this.profileChanged(s); } }).catch(() => {});
     }
     console.log(`[match] ${id} ${mode}: ${players.length} players, ${N * 2 - players.length} bots`);
   }

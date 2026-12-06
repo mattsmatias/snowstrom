@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws';
 import { PROTOCOL, type C2S, type S2C } from './protocol.js';
 import type { ChatState } from '../game/chat.js';
 
+import type { Profile } from '../db/store.js';
 export interface User { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean; guest: boolean }
 
 let nextSid = 1;
@@ -10,6 +11,8 @@ let nextSid = 1;
 export class Session {
   readonly sid = nextSid++;
   user: User | null = null;
+  prof: Profile | null = null;      // the player's account data (null = local test guest)
+  token = '';
   room: { leave(s: Session): void; handle(s: Session, p: C2S): void } | null = null;
   helloOk = false;
   chat: ChatState = { last: 0, prev: '', rep: 0 };
@@ -37,7 +40,7 @@ const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= ma
 
 /** Turns raw text into a known packet, or null if anything about it is off. Unknown fields are ignored. */
 export function parsePacket(raw: string): C2S | null {
-  if (raw.length > 2000) return null;
+  if (raw.length > (raw.startsWith('{"h":"save"') ? 60000 : 2000)) return null;
   let o: any; try { o = JSON.parse(raw); } catch { return null; }
   if (!o || typeof o !== 'object' || typeof o.h !== 'string') return null;
   switch (o.h) {
@@ -78,6 +81,13 @@ export function parsePacket(raw: string): C2S | null {
       return { h: 'layout', L: out };
     }
     case 'sync': return { h: 'sync' };
+    case 'acc_register': return str(o.name, 16) && str(o.email, 120) && str(o.pass, 100) && str(o.char, 20) ? { h: 'acc_register', name: o.name, email: o.email, pass: o.pass, char: o.char } : null;
+    case 'acc_login': return str(o.email, 120) && str(o.pass, 100) ? { h: 'acc_login', email: o.email, pass: o.pass } : null;
+    case 'acc_resume': return str(o.token, 100) ? { h: 'acc_resume', token: o.token } : null;
+    case 'acc_logout': return { h: 'acc_logout' };
+    case 'buy': return ['hero', 'fx', 'pouch'].includes(o.kind) && str(o.id, 24) && str(o.ref, 64) && /^[A-Za-z0-9_-]{8,64}$/.test(o.ref) ? { h: 'buy', kind: o.kind, id: o.id, ref: o.ref } : null;
+    case 'save': return o.data && typeof o.data === 'object' && !Array.isArray(o.data) && raw.length < 60000 ? { h: 'save', data: o.data } : null;
+    case 'top': return o.kind === 'all' || o.kind === 'week' ? { h: 'top', kind: o.kind } : null;
     case 'q_join': return o.mode === '3v3' || o.mode === '5v5' ? { h: 'q_join', mode: o.mode } : null;
     case 'q_leave': return { h: 'q_leave' };
     case 'bi': return ['move', 'throw', 'pick'].includes(o.a) && (o.a === 'pick' || (num(o.x, -500, 5000) && num(o.y, -500, 5000))) ? { h: 'bi', a: o.a, x: o.x, y: o.y } : null;
