@@ -83,7 +83,8 @@ export class Grid {
     while (c !== -1 && c !== si) { pts.push([(c % W) * T + T / 2, ((c / W) | 0) * T + T / 2]); c = came[c]; }
     pts.reverse(); if (pts.length) pts[pts.length - 1] = [tx, ty];
     const out: Pt[] = []; let cur: Pt = [sx, sy], k = 0;
-    while (k < pts.length) { let far = k; for (let j = pts.length - 1; j > k; j--) if (this.seg(cur[0], cur[1], pts[j][0], pts[j][1])) { far = j; break; } out.push(pts[far]); cur = pts[far]; k = far + 1; }
+    // straighten: walk forward and keep the farthest point in a straight line (looks a few points past a blocked one) — same as the client
+    while (k < pts.length) { let far = k, miss = 0; for (let j = k + 1; j < pts.length && miss < 8; j++) { if (this.seg(cur[0], cur[1], pts[j][0], pts[j][1])) { far = j; miss = 0; } else miss++; } out.push(pts[far]); cur = pts[far]; k = far + 1; }
     return out;
   }
 }
