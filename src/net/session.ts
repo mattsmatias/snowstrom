@@ -78,6 +78,13 @@ export function parsePacket(raw: string): C2S | null {
       return { h: 'layout', L: out };
     }
     case 'sync': return { h: 'sync' };
+    case 'act': {
+      if (!['hoop', 'snow', 'cocoa', 'vend', 'beacon'].includes(o.a)) return null;
+      const d = o.d && typeof o.d === 'object' && !Array.isArray(o.d) ? o.d : {}, out: any = {}, keys = Object.keys(d);
+      if (keys.length > 8) return null;
+      for (const k of keys) { if (!/^[a-z0-9]{1,12}$/i.test(k)) return null; const v = d[k]; if (typeof v === 'boolean' || num(v, -1e5, 1e5)) out[k] = v; else return null; }
+      return { h: 'act', a: o.a, d: out };
+    }
     case 'mod_auth': return str(o.key, 100) ? { h: 'mod_auth', key: o.key } : null;
     case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;

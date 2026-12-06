@@ -17,11 +17,14 @@ export type C2S =
   | { h: 'look'; char: string; skin: string }                 // changed hero / skin
   | { h: 'st'; s: PlayerState }                                // what others should see on me: effect, afk, cocoa cup
   | { h: 'mod_auth'; key: string }
+  | { h: 'act'; a: ActKind; d: ActData }                       // used a lobby object: everyone plays the same animation
   | { h: 'sync' }                                              // send me the whole room again (tab came back from the background)
   | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
   | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
+export type ActKind = 'hoop' | 'snow' | 'cocoa' | 'vend' | 'beacon';
+export type ActData = Record<string, number | boolean>;
 export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean; dir?: number; fx?: number }   // dir/fx: which way an idle player faces
 
 // lobby furni layout, as the client keeps it: id -> moved / turned / picked up ({h:1}); missing id = default place
@@ -55,6 +58,7 @@ export type S2C =
   | { h: 'emoted'; id: number; e: string }
   | { h: 'st'; id: number; s: PlayerState }
   | { h: 'layout'; L: Layout; by: string }
+  | { h: 'acted'; id: number; a: ActKind; d: ActData }
   | { h: 'update'; inSec: number }             // a new game version is on the website: everyone counts down together, then reloads
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key
