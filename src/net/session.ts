@@ -90,6 +90,9 @@ export function parsePacket(raw: string): C2S | null {
     case 'top': return o.kind === 'all' || o.kind === 'week' ? { h: 'top', kind: o.kind } : null;
     case 'q_join': return o.mode === '3v3' || o.mode === '5v5' ? { h: 'q_join', mode: o.mode } : null;
     case 'q_leave': return { h: 'q_leave' };
+    case 't_get': return { h: 't_get' };
+    case 't_new': return { h: 't_new' };
+    case 't_play': return { h: 't_play' };
     case 'bi': return ['move', 'throw', 'pick'].includes(o.a) && (o.a === 'pick' || (num(o.x, -500, 5000) && num(o.y, -500, 5000))) ? { h: 'bi', a: o.a, x: o.x, y: o.y } : null;
     case 'tr_open': return { h: 'tr_open' };
     case 'mod': {

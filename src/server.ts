@@ -10,13 +10,14 @@ import { Lobby, CHARS } from './rooms/lobby.js';
 import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
 import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, SAVE_PROTECTED, heroOwned, clientProfile, weekKey, buy } from './game/accounts.js';
 import { banFor, banMinutes, bans } from './game/mod.js';
+import * as Tour from './rooms/tour.js';
 import { Matchmaker } from './rooms/matches.js';
 import { loadArena } from './game/battle.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.10';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.11';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -59,7 +60,7 @@ wss.on('connection', (ws, req) => {
     if (!s.user) { await authPacket(s, pk); return; }
     if (pk.h === 'acc_logout') { if (s.token) await store.sessionDel(tokenHash(s.token)).catch(() => {}); s.close('logged_out'); return; }
     if (pk.h === 'buy') { await buyPacket(s, pk); return; }
-    if (pk.h === 'save') { if (s.prof) { const d: Record<string, unknown> = { ...pk.data }; for (const k of SAVE_PROTECTED) delete d[k]; s.prof.save = d; saveSoon(s); } return; }
+    if (pk.h === 'save') { if (s.prof) { const d: Record<string, unknown> = { ...pk.data }; for (const k of SAVE_PROTECTED) { delete d[k]; if (k in s.prof.save) d[k] = s.prof.save[k]; } s.prof.save = d; saveSoon(s); } return; }
     if (pk.h === 'top') { const rows = await store.top(pk.kind, weekKey(), 50).catch(() => []); s.send({ h: 'top', kind: pk.kind, rows }); return; }
     if (pk.h === 'mod_auth') {
       const ok = MOD_KEY.length >= 12 && pk.key === MOD_KEY;
@@ -70,6 +71,8 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h === 'q_join') { mm.join(s, pk.mode); return; }
     if (pk.h === 'q_leave') { mm.leaveQueue(s); return; }
+    if (pk.h === 't_get' || pk.h === 't_new') { if (!s.prof) return; s.send({ h: 't_state', t: Tour.view(pk.h === 't_new' ? Tour.renew(s) : Tour.get(s)) }); return; }
+    if (pk.h === 't_play') { if (!s.prof) return; mm.startTour(s); return; }
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });

@@ -37,6 +37,8 @@ export class Battle {
   readonly chars: Char[] = [];
   balls: Ball[] = [];
   time: number; countdown = COUNTDOWN; score: [number, number] = [0, 0]; over = false;
+  idleTeam = -1;   // tests only: this team's bots stand still
+  tour = false; ot = false; tiebreak = false; thits: [number, number] = [0, 0];   // knockout matches: overtime, then hits decide
   private ballSeq = 0; private ev: BattleEvent[] = [];
 
   constructor(readonly id: string, readonly arena: string, readonly size: number, slots: Slot[]) {
@@ -124,12 +126,12 @@ export class Battle {
     c.balls--; c.throws++;
     this.balls.push({ id: ++this.ballSeq, owner: c.id, team: c.team, x: c.x + dx * 10, y: c.y + dy * 6, sx: c.x, sy: c.y, dx, dy, dist: 0, range: Math.min(MAX_RANGE, L + OVERSHOOT), dead: false });
   }
-  private hitChar(v: Char, b: Ball) {
+  private hitChar(v: Char, b: Ball) { this.thits[1 - v.team]++;
     if (!v.alive || v.inv > 0) return;
     v.hp--; v.flash = 0.18;
     const by = this.chars.find(c => c.id === b.owner); if (by) by.hits++;
     if (v.hp <= 0) {
-      v.alive = false; v.state = 'down'; v.t = 0; v.respawn = RESPAWN; v.path = []; this.score[1 - v.team]++;
+      v.alive = false; v.state = 'down'; v.t = 0; v.respawn = RESPAWN; v.path = []; this.score[1 - v.team]++; if (this.ot) this.over = true;   // overtime: the next knockout wins
       if (by) by.kos++;
       this.ev.push(['ko', v.id, b.owner]);
     } else { v.hitT = 0.45; this.ev.push(['hit', v.id, b.owner]); }
@@ -140,10 +142,13 @@ export class Battle {
     if (this.over) return;
     if (this.countdown > 0) { this.countdown -= dt; return; }
     this.time -= dt;
-    if (this.time <= 0) { this.time = 0; this.over = true; return; }
+    if (this.time <= 0) {
+      if (this.tour && !this.ot && this.score[0] === this.score[1]) { this.ot = true; this.time = 45; this.ev.push(['ot']); return; }
+      this.time = 0; this.over = true; return;
+    }
     for (const c of this.chars) this.updateChar(c, dt);
     this.separate(dt);
-    for (const c of this.chars) if (c.uid === null) this.botThink(c, dt);
+    for (const c of this.chars) if (c.uid === null && c.team !== this.idleTeam) this.botThink(c, dt);
     this.updateBalls(dt);
   }
   private updateChar(c: Char, dt: number) {
@@ -221,7 +226,7 @@ export class Battle {
     const r = (v: number) => Math.round(v * 10) / 10, S = ['idle', 'walk', 'throw', 'pick', 'down'];
     const ev = this.ev; this.ev = [];
     return {
-      time: r(this.time), cd: r(Math.max(0, this.countdown)), sc: this.score,
+      time: r(this.time), cd: r(Math.max(0, this.countdown)), sc: this.score, ot: this.ot ? 1 : 0,
       c: this.chars.map(c => [c.id, r(c.x), r(c.y), S.indexOf(c.state), c.dir, c.faceX, c.hp, c.balls, c.alive ? 1 : 0, r(c.t), r(c.flash), r(c.inv), r(c.hitT), r(c.upT), c.maxB, c.path.length ? 1 : 0]),
       b: this.balls.map(b => [b.id, b.owner, b.team, r(b.x), r(b.y), Math.round(b.dx * 1000) / 1000, Math.round(b.dy * 1000) / 1000, r(b.dist), r(b.range)]),
       ev,
@@ -229,5 +234,12 @@ export class Battle {
   }
   /** a 5-ball snowball pouch for this player (bought in the lobby) */
   pouch(uid: number) { const c = this.char(uid); if (c) { c.maxB = 5; c.balls = 5; } }
+  /** winning team (-1 draw); a knockout match is never a draw: more hits, then a coin toss */
+  winner(): number {
+    if (this.score[0] !== this.score[1]) return this.score[0] > this.score[1] ? 0 : 1;
+    if (!this.tour) return -1;
+    this.tiebreak = true;
+    return this.thits[0] !== this.thits[1] ? (this.thits[0] > this.thits[1] ? 0 : 1) : (Math.random() < .5 ? 0 : 1);
+  }
   stats() { return this.chars.map(c => ({ id: c.id, uid: c.uid, team: c.team, hits: c.hits, kos: c.kos, throws: c.throws })); }
 }
