@@ -17,6 +17,7 @@ export type C2S =
   | { h: 'look'; char: string; skin: string }                 // changed hero / skin
   | { h: 'st'; s: PlayerState }                                // what others should see on me: effect, afk, cocoa cup
   | { h: 'mod_auth'; key: string }
+  | { h: 'sync' }                                              // send me the whole room again (tab came back from the background)
   | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
   | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
@@ -54,6 +55,7 @@ export type S2C =
   | { h: 'emoted'; id: number; e: string }
   | { h: 'st'; id: number; s: PlayerState }
   | { h: 'layout'; L: Layout; by: string }
+  | { h: 'update'; inSec: number }             // a new game version is on the website: everyone counts down together, then reloads
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key
   | { h: 'restart'; inSec: number }            // server restarting soon (the client already shows this)

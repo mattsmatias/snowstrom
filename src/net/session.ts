@@ -77,6 +77,7 @@ export function parsePacket(raw: string): C2S | null {
       }
       return { h: 'layout', L: out };
     }
+    case 'sync': return { h: 'sync' };
     case 'mod_auth': return str(o.key, 100) ? { h: 'mod_auth', key: o.key } : null;
     case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;

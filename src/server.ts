@@ -12,7 +12,7 @@ import { useTicket, dbEnabled } from './db/db.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.5';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.6';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -64,6 +64,7 @@ wss.on('connection', (ws, req) => {
       if (!user) { s.send({ h: 'auth_fail', why: pk.h === 'login' ? 'ticket' : 'guests_off' }); return; }
       s.user = user; online.set(user.id, s);
       s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
+      if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });   // joined during a restart countdown
       return;
     }
     if (pk.h === 'mod_auth') {
@@ -84,6 +85,25 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('error', () => ws.terminate());
 });
+
+// ---- new game version: the server watches the website and tells every game at the same moment ----
+const CLIENT_URL = process.env.CLIENT_URL ?? 'https://snowstrom-client.vercel.app/';
+const seenTags = new Set<string>();
+let updateUntil = 0;
+async function watchClient() {
+  try {
+    const r = await fetch(CLIENT_URL, { method: 'HEAD', headers: { 'cache-control': 'no-cache' } });
+    const tag = r.headers.get('etag') ?? r.headers.get('last-modified');
+    if (!r.ok || !tag) return;
+    if (!seenTags.size) { seenTags.add(tag); return; }          // first look after a start: this is the current version
+    if (seenTags.has(tag) || Date.now() < updateUntil) return;  // known version, or a countdown is already running
+    seenTags.add(tag);
+    const sec = 30; updateUntil = Date.now() + (sec + 10) * 1000;
+    console.log(`[update] new game version on the website: everyone reloads in ${sec} s`);
+    for (const s of sessions) s.send({ h: 'update', inSec: sec });
+  } catch { /* website not reachable right now */ }
+}
+watchClient(); setInterval(watchClient, 8000);
 
 // ---- moderator commands ----
 let restartAt = 0;

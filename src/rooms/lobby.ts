@@ -86,6 +86,9 @@ export class Lobby {
         if (!u.guest) void logChat(u.id, 'lobby', r.txt);
         return;
       }
+      case 'sync':
+        s.send({ h: 'room', room: 'lobby', you: u.id, players: [...this.players.values()].map(q => this.view(q)), layout: this.layout });
+        return;
       case 'layout': {
         if (!u.mod) { s.send({ h: 'notice', key: 'no_rights' }); s.send({ h: 'layout', L: this.layout, by: '' }); return; }
         this.layout = pk.L; this.layoutSet = true;
