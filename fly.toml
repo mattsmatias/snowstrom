@@ -28,6 +28,11 @@ primary_region = "arn"            # Stockholm: closest to Finland
   path = "/health"
   timeout = "3s"
 
+# a moderator's /restart stops the process: start it again right away
+[[restart]]
+  policy = "always"
+  retries = 10
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"

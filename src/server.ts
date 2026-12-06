@@ -5,12 +5,14 @@ import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Session, parsePacket, PROTOCOL, type User } from './net/session.js';
+import type { C2S } from './net/protocol.js';
 import { Lobby, CHARS } from './rooms/lobby.js';
 import { useTicket, dbEnabled } from './db/db.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
+const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -54,13 +56,16 @@ wss.on('connection', (ws, req) => {
       } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
         const char = pk.char && CHARS.includes(pk.char) ? pk.char : CHARS[Math.floor(Math.random() * CHARS.length)];
         const name = (pk.name ?? '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 14) || `Guest${(guestId % 10000)}`;
-        user = { id: ++guestId, name, char, skin: pk.skin && /^[a-z0-9_]{1,24}$/.test(pk.skin) ? pk.skin : 'perus', crowns: 0, mod: false, guest: true };
+        const mod = MOD_KEY.length >= 12 && pk.modKey === MOD_KEY;
+        user = { id: ++guestId, name, char, skin: pk.skin && /^[a-z0-9_]{1,24}$/.test(pk.skin) ? pk.skin : 'perus', crowns: 0, mod, guest: true };
+        if (mod) console.log(`[mod] ${name} logged in as moderator`);
       }
       if (!user) { s.send({ h: 'auth_fail', why: pk.h === 'login' ? 'ticket' : 'guests_off' }); return; }
       s.user = user; online.set(user.id, s);
       s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
       return;
     }
+    if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });
@@ -72,6 +77,25 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('error', () => ws.terminate());
 });
+
+// ---- moderator commands ----
+let restartAt = 0;
+function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
+  if (!s.user?.mod) { s.send({ h: 'notice', key: 'no_rights' }); return; }
+  if (pk.c === 'restart') {
+    if (restartAt) { s.send({ h: 'notice', key: 'restart_running' }); return; }
+    const sec = Math.round(pk.sec ?? 30);
+    restartAt = Date.now() + sec * 1000;
+    console.log(`[mod] ${s.user.name} restarts the server in ${sec} s`);
+    for (const x of sessions) x.send({ h: 'restart_soon', inSec: sec, by: s.user.name });
+    setTimeout(() => {
+      for (const x of sessions) { x.send({ h: 'restart', inSec: 3 }); x.ws.close(1012, 'restart'); }
+      http.close();
+      // exit code 1: Fly starts the machine again right away (restart policy), the games reconnect by themselves
+      setTimeout(() => process.exit(1), 300);
+    }, sec * 1000);
+  }
+}
 
 // drop connections that went silent (phone locked, network gone): clients ping every 10 s
 setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) if (s.lastSeen < dead) s.ws.terminate(); }, 10_000);

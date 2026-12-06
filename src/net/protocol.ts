@@ -8,13 +8,14 @@ export const PROTOCOL = 1;
 export type C2S =
   | { h: 'hello'; v: number }                                  // first packet: protocol version
   | { h: 'login'; ticket: string }                             // SSO ticket from the website
-  | { h: 'login_guest'; name?: string; char?: string; skin?: string } // only when the server runs with ALLOW_GUESTS
+  | { h: 'login_guest'; name?: string; char?: string; skin?: string; modKey?: string } // only when the server runs with ALLOW_GUESTS; modKey = MOD_KEY makes a moderator
   | { h: 'room_enter'; room: 'lobby'; x?: number; y?: number }   // where I already stand (used if it is on the floor)
   | { h: 'walk'; x: number; y: number }                       // walk to a point on the floor
   | { h: 'chat'; text: string }
   | { h: 'typing'; on: boolean }
   | { h: 'emote'; e: string }
   | { h: 'look'; char: string; skin: string }                 // changed hero / skin
+  | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
 // ---------- server -> client ----------
@@ -44,6 +45,7 @@ export type S2C =
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key
   | { h: 'restart'; inSec: number }            // server restarting soon (the client already shows this)
+  | { h: 'restart_soon'; inSec: number; by: string }   // a moderator restarts the hotel: countdown, then every game reloads
   | { h: 'pong'; t: number }
   | { h: 'error'; why: string };
 
