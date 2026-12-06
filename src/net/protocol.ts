@@ -29,6 +29,12 @@ export type C2S =
   | { h: 'mod'; c: ModCmd; who?: string; min?: number; text?: string }   // moderator tools
   | { h: 'q_join'; mode: '3v3' | '5v5' }                       // queue for a match
   | { h: 'q_leave' }
+  | { h: 'p_invite'; to: number }                              // party: invite a player from the lobby
+  | { h: 'p_answer'; from: number; yes: boolean }             // party: answer an invite
+  | { h: 'p_mode'; mode: '3v3' | '5v5' }                      // party: leader picks the mode
+  | { h: 'p_kick'; who: number }                              // party: leader removes a member
+  | { h: 'p_leave' }                                          // party: leave (or disband if I am the last)
+  | { h: 'p_get' }
   | { h: 't_get' }                                             // my tournament bracket
   | { h: 't_new' }                                             // start a new tournament (only after the last one ended)
   | { h: 't_play' }                                            // play my next bracket match
@@ -80,9 +86,12 @@ export type S2C =
   | { h: 'layout'; L: Layout; by: string }
   | { h: 'acted'; id: number; a: ActKind; d: ActData }
   | { h: 'update'; inSec: number }
-  | { h: 'q'; mode: string; players: { id: number; name: string; ch: string; skin: string }[]; need: number; startIn: number }   // queue state (startIn -1 = left)
+  | { h: 'q'; mode: string; players: { id: number; name: string; ch: string; skin: string; party?: number; team?: number }[]; need: number; startIn: number }   // queue state (startIn -1 = left)
   | { h: 'm_start'; id: string; mode: string; arena: string; size: number; you: { team: number; slot: number }; slots: { team: number; slot: number; uid: number | null; name: string; ch: string; skin: string }[]; time: number; opp?: number; round?: number }
   | { h: 'ms'; id: string; time: number; cd: number; sc: [number, number]; ot?: number; c: number[][]; b: number[][]; ev: (string | number)[][] }   // match snapshot
+  | { h: 'p_state'; p: PartyView | null; why?: string }      // my party (null = not in a party)
+  | { h: 'p_inv'; from: { id: number; name: string; ch: string; skin: string }; mode: string }   // someone invites me
+  | { h: 'p_ans'; who: number; name?: string; yes: boolean; why?: string }   // answer to my invite
   | { h: 't_state'; t: unknown; bonus?: number; match?: string }   // my tournament bracket (after a match: the bonus crowns it paid)
   | { h: 'm_end'; id: string; sc: [number, number]; win: number; tb?: boolean; stats: { id: number; uid: number | null; team: number; hits: number; kos: number; throws: number }[] }
   | { h: 'tr'; t: TreasureView }               // hidden treasure appeared / was opened / disappeared (same for everyone)
@@ -95,5 +104,7 @@ export type S2C =
   | { h: 'restart_soon'; inSec: number; by: string }   // a moderator restarts the hotel: countdown, then every game reloads
   | { h: 'pong'; t: number }
   | { h: 'error'; why: string };
+
+export interface PartyView { id: number; leader: number; mode: string; max: number; members: { id: number; name: string; ch: string; skin: string }[]; pending: number[] }
 
 export type C2SHeader = C2S['h'];

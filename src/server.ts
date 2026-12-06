@@ -11,13 +11,14 @@ import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
 import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, SAVE_PROTECTED, heroOwned, clientProfile, weekKey, buy } from './game/accounts.js';
 import { banFor, banMinutes, bans } from './game/mod.js';
 import * as Tour from './rooms/tour.js';
+import { Parties } from './rooms/party.js';
 import { Matchmaker } from './rooms/matches.js';
 import { loadArena } from './game/battle.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.11';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.12';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,7 @@ const mm = new Matchmaker(s => lobby.enter(s), s => lobby.leave(s));
 lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
+const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties;
 let guestId = 1_000_000_000;                 // guest ids never collide with database ids
 
 const http = createServer((req, res) => {
@@ -71,6 +73,12 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h === 'q_join') { mm.join(s, pk.mode); return; }
     if (pk.h === 'q_leave') { mm.leaveQueue(s); return; }
+    if (pk.h === 'p_invite') { parties.invite(s, pk.to); return; }
+    if (pk.h === 'p_answer') { parties.answer(s, pk.from, pk.yes); return; }
+    if (pk.h === 'p_mode') { parties.setMode(s, pk.mode); return; }
+    if (pk.h === 'p_kick') { parties.kick(s, pk.who); return; }
+    if (pk.h === 'p_leave') { mm.leaveQueue(s); parties.leave(s); return; }
+    if (pk.h === 'p_get') { parties.refresh(s); return; }
     if (pk.h === 't_get' || pk.h === 't_new') { if (!s.prof) return; s.send({ h: 't_state', t: Tour.view(pk.h === 't_new' ? Tour.renew(s) : Tour.get(s)) }); return; }
     if (pk.h === 't_play') { if (!s.prof) return; mm.startTour(s); return; }
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
@@ -80,7 +88,7 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     sessions.delete(s);
     s.room?.leave(s); mm.drop(s);
-    if (s.user && online.get(s.user.id) === s) online.delete(s.user.id);
+    if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); }
   });
   ws.on('error', () => ws.terminate());
 });

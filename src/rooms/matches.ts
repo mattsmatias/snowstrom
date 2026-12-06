@@ -8,6 +8,7 @@ import { CHARS } from './lobby.js';
 import { store } from '../db/store.js';
 import { weekKey } from '../game/accounts.js';
 import * as T from './tour.js';
+import type { Parties } from './party.js';
 
 export type Mode = '3v3' | '5v5';
 type AnyMode = Mode | 'tour';
@@ -17,7 +18,7 @@ const ARENA: Record<AnyMode, string> = { '3v3': 'arena3', '5v5': 'arena5', tour:
 const BOT_NAMES = ['Pakkanen', 'Kuura', 'Tuisku', 'Huurre', 'Räntä', 'Hanki', 'Nietos', 'Viima', 'Jäätikkö', 'Lumikki'];
 const TICK = 1 / 30;
 
-interface Queued { s: Session; at: number }
+interface Queued { ss: Session[]; at: number; party: number }   // one player, or a whole party (always on the same team)
 
 class MatchRoom {
   readonly members = new Map<number, Session>();   // uid -> session
@@ -70,43 +71,72 @@ export class Matchmaker {
   private seq = 0;
   closed = false;   // no new matches (server about to restart)
   profileChanged: (s: Session) => Promise<void> = async () => {};
+  parties: Parties | null = null;
   constructor(private toLobby: (s: Session) => void, private fromLobby: (s: Session) => void) {
     setInterval(() => this.tick(), 250);
   }
   get matches() { return this.rooms.size; }
-  inQueue(s: Session) { return (Object.keys(this.q) as Mode[]).find(m => this.q[m].some(x => x.s === s)) ?? null; }
+  inQueue(s: Session) { return (Object.keys(this.q) as Mode[]).find(m => this.q[m].some(x => x.ss.includes(s))) ?? null; }
 
   join(s: Session, mode: Mode) {
     if (this.closed) { s.send({ h: 'notice', key: 'no_new_matches' }); return; }
     if (s.room instanceof MatchRoom) return;          // already playing
-    this.leaveQueue(s, true);
-    this.q[mode].push({ s, at: Date.now() });
+    const P = this.parties, p = P?.of(s.user!.id);
+    let group = [s], pid = 0;
+    if (p && p.members.length > 1) {
+      if (p.leader !== s.user!.id) P!.leave(s);         // a member queuing alone leaves the party
+      else {
+        group = P!.sessions(p); pid = p.id;
+        if (group.length > SIZE[mode]) { s.send({ h: 'notice', key: 'p_too_many' }); return; }
+        if (group.some(x => x.room instanceof MatchRoom)) { s.send({ h: 'notice', key: 'p_wait_members' }); return; }
+      }
+    }
+    for (const x of group) this.leaveQueue(x, true);
+    this.q[mode].push({ ss: group, at: Date.now(), party: pid });
     this.push(mode);
   }
   leaveQueue(s: Session, quiet = false) {
-    for (const m of Object.keys(this.q) as Mode[]) { const i = this.q[m].findIndex(x => x.s === s); if (i >= 0) { this.q[m].splice(i, 1); if (!quiet) s.send({ h: 'q', mode: m, players: [], need: 0, startIn: -1 }); this.push(m); } }
+    for (const m of Object.keys(this.q) as Mode[]) {
+      const i = this.q[m].findIndex(x => x.ss.includes(s)); if (i < 0) continue;
+      const [g] = this.q[m].splice(i, 1);
+      for (const x of g.ss) if (!quiet || x !== s) x.send({ h: 'q', mode: m, players: [], need: 0, startIn: -1 });   // the whole party leaves the queue together
+      this.push(m);
+    }
   }
   /** queue state to everyone waiting in it */
   private push(mode: Mode) {
     const Q = this.q[mode]; if (!Q.length) return;
-    const players = Q.slice(0, SIZE[mode] * 2).map(x => ({ id: x.s.user!.id, name: x.s.user!.name, ch: x.s.user!.char, skin: x.s.user!.skin }));
+    const players = this.pack(mode).flatMap(g => g.q.ss.map(x => ({ id: x.user!.id, name: x.user!.name, ch: x.user!.char, skin: x.user!.skin, party: g.q.party || undefined, team: g.team })));
     const startIn = Math.max(0, Math.ceil((Q[0].at + WAIT[mode] - Date.now()) / 1000));
-    for (const x of Q) x.s.send({ h: 'q', mode, players, need: SIZE[mode] * 2, startIn });
+    for (const g of Q) for (const x of g.ss) x.send({ h: 'q', mode, players, need: SIZE[mode] * 2, startIn });
   }
   private tick() {
     for (const mode of Object.keys(this.q) as Mode[]) {
       const Q = this.q[mode];
-      for (let i = Q.length - 1; i >= 0; i--) if (Q[i].s.ws.readyState !== 1) Q.splice(i, 1);
+      for (let i = Q.length - 1; i >= 0; i--) { Q[i].ss = Q[i].ss.filter(x => x.ws.readyState === 1); if (!Q[i].ss.length) Q.splice(i, 1); }
       if (!Q.length) continue;
-      const full = Q.length >= SIZE[mode] * 2, waited = Date.now() - Q[0].at >= WAIT[mode];
-      if (full || waited) this.start(mode, Q.splice(0, SIZE[mode] * 2));
+      const picked = this.pack(mode), n = picked.reduce((a, g) => a + g.q.ss.length, 0);
+      const full = n >= SIZE[mode] * 2, waited = Date.now() - Q[0].at >= WAIT[mode];
+      if (full || waited) { for (const g of picked) Q.splice(Q.indexOf(g.q), 1); this.start(mode, picked); }
       else if (this.seq % 4 === 0) this.push(mode);
     }
     this.seq++;
   }
-  private start(mode: Mode, players: Queued[]) {
+  /** who plays next: queue order, each group (party) whole on one team, the first group always in */
+  private pack(mode: Mode) {
+    const N = SIZE[mode], free = [N, N], out: { q: Queued; team: 0 | 1 }[] = [];
+    for (const g of this.q[mode]) {
+      const k = g.ss.length, team = (free[0] >= free[1] ? 0 : 1) as 0 | 1;
+      if (free[team] >= k) { free[team] -= k; out.push({ q: g, team }); }
+      else if (free[1 - team] >= k) { free[1 - team] -= k; out.push({ q: g, team: (1 - team) as 0 | 1 }); }
+      if (!free[0] && !free[1]) break;
+    }
+    return out;
+  }
+  private start(mode: Mode, picked: { q: Queued; team: 0 | 1 }[]) {
     const N = SIZE[mode], slots: Slot[] = [], used = new Set<string>(), per = [0, 0];
-    players.forEach((x, i) => { const team = (i % 2) as 0 | 1, u = x.s.user!; slots.push({ team, slot: per[team]++, uid: u.id, name: u.name, ch: u.char, skin: u.skin }); used.add(u.char); });
+    const players = picked.flatMap(g => g.q.ss.map(s => ({ s, team: g.team })));
+    for (const x of players) { const u = x.s.user!; slots.push({ team: x.team, slot: per[x.team]++, uid: u.id, name: u.name, ch: u.char, skin: u.skin }); used.add(u.char); }
     const names = BOT_NAMES.slice().sort(() => Math.random() - .5);
     for (const team of [0, 1] as const) while (per[team] < N) {
       const free = CHARS.filter(c => !used.has(c)), ch = (free.length ? free : CHARS)[Math.floor(Math.random() * (free.length || CHARS.length))]; used.add(ch);

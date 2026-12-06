@@ -91,6 +91,12 @@ export function parsePacket(raw: string): C2S | null {
     case 'q_join': return o.mode === '3v3' || o.mode === '5v5' ? { h: 'q_join', mode: o.mode } : null;
     case 'q_leave': return { h: 'q_leave' };
     case 't_get': return { h: 't_get' };
+    case 'p_invite': return num(o.to, 1, 1e12) ? { h: 'p_invite', to: o.to } : null;
+    case 'p_answer': return num(o.from, 1, 1e12) && typeof o.yes === 'boolean' ? { h: 'p_answer', from: o.from, yes: o.yes } : null;
+    case 'p_mode': return o.mode === '3v3' || o.mode === '5v5' ? { h: 'p_mode', mode: o.mode } : null;
+    case 'p_kick': return num(o.who, 1, 1e12) ? { h: 'p_kick', who: o.who } : null;
+    case 'p_leave': return { h: 'p_leave' };
+    case 'p_get': return { h: 'p_get' };
     case 't_new': return { h: 't_new' };
     case 't_play': return { h: 't_play' };
     case 'bi': return ['move', 'throw', 'pick'].includes(o.a) && (o.a === 'pick' || (num(o.x, -500, 5000) && num(o.y, -500, 5000))) ? { h: 'bi', a: o.a, x: o.x, y: o.y } : null;
