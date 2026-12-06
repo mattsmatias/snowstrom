@@ -1,127 +1,151 @@
--- Snowstorm database: shared by the website (sign up, profiles, news) and the emulator (game).
--- The emulator uses the service key; the website and players only get what the row-level security rules below allow.
+-- Snowstorm database. Only the game server (service key) reads and writes these tables:
+-- row level security is on everywhere and there are no policies, so browsers can't touch anything directly.
+-- Money-like things (crowns) only change through award(), which is idempotent (same ref twice = once) and never
+-- lets a balance go below zero.
 
-create table public.users (
-  id            bigint generated always as identity primary key,
-  auth_id       uuid unique references auth.users(id) on delete cascade,   -- Supabase Auth account
-  name          text not null unique check (char_length(name) between 2 and 14 and name ~ '^[[:alnum:]_]+$'),
-  char          text not null default 'kaiku',
-  skin          text not null default 'perus',
-  crowns        integer not null default 0 check (crowns >= 0),
-  mod           boolean not null default false,
-  banned_until  timestamptz,
-  created_at    timestamptz not null default now(),
-  last_online   timestamptz
+create extension if not exists citext;
+
+-- ---------- players ----------
+create table public.players (
+  id          bigint generated always as identity primary key,
+  name        citext not null unique check (char_length(name) between 3 and 14 and name ~ '^[A-Za-z0-9_]+$'),
+  pass_hash   text not null,                              -- scrypt, made by the game server
+  crowns      integer not null default 70 check (crowns >= 0),
+  char        text not null default 'ruska',
+  skin        text not null default 'perus',
+  effect      text,
+  mod         boolean not null default false,
+  wins        jsonb not null default '{}'::jsonb,         -- per hero
+  matches     integer not null default 0,
+  score_all   integer not null default 0,
+  score_week  integer not null default 0,
+  week_key    text,
+  created_at  timestamptz not null default now(),
+  last_seen   timestamptz
 );
 
--- one-time login tickets: the website makes one when the player presses Play, the emulator uses it up
-create table public.sso_tickets (
-  ticket      text primary key,
-  user_id     bigint not null references public.users(id) on delete cascade,
-  expires_at  timestamptz not null default now() + interval '2 minutes'
+create table public.sessions (                            -- "remember me" tokens (stored hashed)
+  token_hash  text primary key,
+  player_id   bigint not null references public.players(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null
 );
+create index on public.sessions (player_id);
 
-create table public.inventory (          -- owned skins
-  user_id   bigint references public.users(id) on delete cascade,
+-- ---------- ownership ----------
+create table public.owned_skins (
+  player_id bigint not null references public.players(id) on delete cascade,
   char      text not null,
   skin      text not null,
   got_at    timestamptz not null default now(),
-  primary key (user_id, char, skin)
+  primary key (player_id, char, skin)
 );
-
-create table public.badges (
-  user_id   bigint references public.users(id) on delete cascade,
-  badge     text not null,
+create table public.owned_effects (
+  player_id bigint not null references public.players(id) on delete cascade,
+  effect    text not null,
   got_at    timestamptz not null default now(),
-  primary key (user_id, badge)
+  primary key (player_id, effect)
+);
+create table public.badges (
+  player_id bigint not null references public.players(id) on delete cascade,
+  badge     text not null,
+  level     integer not null default 1,
+  got_at    timestamptz not null default now(),
+  primary key (player_id, badge)
 );
 
-create table public.room_furni (          -- lobby furniture layout (moved by mods)
-  room      text not null,
-  item      text not null,
-  x         real not null,
-  y         real not null,
-  rot       smallint not null default 0,
-  hidden    boolean not null default false,
-  primary key (room, item)
+-- ---------- crowns ledger: every change, with a unique reference so nothing is paid twice ----------
+create table public.crown_ledger (
+  id         bigint generated always as identity primary key,
+  player_id  bigint not null references public.players(id) on delete cascade,
+  delta      integer not null,
+  reason     text not null,                               -- 'match_win', 'treasure', 'buy_skin', …
+  ref        text not null,                               -- e.g. 'match:<id>', 'treasure:<id>', 'buy:<uuid>'
+  balance    integer not null,
+  at         timestamptz not null default now(),
+  unique (player_id, ref)
 );
 
+-- add (or spend, with a negative delta) crowns once per ref. Returns the new balance,
+-- or null if this ref was already used, or raises 'insufficient_crowns'.
+create or replace function public.award(p_player bigint, p_delta integer, p_reason text, p_ref text)
+returns integer language plpgsql security definer set search_path = public as $$
+declare bal integer;
+begin
+  if exists (select 1 from crown_ledger where player_id = p_player and ref = p_ref) then return null; end if;
+  update players set crowns = crowns + p_delta where id = p_player and crowns + p_delta >= 0 returning crowns into bal;
+  if bal is null then raise exception 'insufficient_crowns'; end if;
+  insert into crown_ledger (player_id, delta, reason, ref, balance) values (p_player, p_delta, p_reason, p_ref, bal);
+  return bal;
+end $$;
+
+-- ---------- matches ----------
 create table public.matches (
-  id          bigint generated always as identity primary key,
-  mode        text not null,            -- 3v3 / 5v5 / tour
-  score_a     smallint not null,
-  score_b     smallint not null,
-  started_at  timestamptz not null,
-  ended_at    timestamptz not null default now()
+  id         text primary key,                            -- the server's match id
+  mode       text not null,
+  score0     integer not null,
+  score1     integer not null,
+  ended_at   timestamptz not null default now()
 );
-
 create table public.match_players (
-  match_id  bigint references public.matches(id) on delete cascade,
-  user_id   bigint references public.users(id) on delete set null,
-  team      smallint not null,
-  hits      smallint not null default 0,
-  throws    smallint not null default 0,
-  won       boolean not null,
-  primary key (match_id, user_id)
+  match_id   text not null references public.matches(id) on delete cascade,
+  player_id  bigint not null references public.players(id) on delete cascade,
+  team       smallint not null,
+  result     text not null check (result in ('win', 'loss', 'draw')),
+  hits       integer not null default 0,
+  kos        integer not null default 0,
+  points     integer not null default 0,
+  crowns     integer not null default 0,
+  primary key (match_id, player_id)                       -- one reward per player per match
 );
+create index on public.match_players (player_id);
 
+-- ---------- moderation ----------
 create table public.bans (
-  id          bigint generated always as identity primary key,
-  user_id     bigint references public.users(id) on delete cascade,
-  by_user     bigint references public.users(id) on delete set null,
-  reason      text,
-  until       timestamptz,
-  created_at  timestamptz not null default now()
+  id         bigint generated always as identity primary key,
+  name       citext,
+  ip         text,
+  until      timestamptz,                                 -- null = permanent
+  by_name    text not null,
+  reason     text,
+  at         timestamptz not null default now()
+);
+create table public.mod_log (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  mod_name   text not null,
+  action     text not null,
+  target     text,
+  detail     jsonb
+);
+create table public.reports (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  by_name    text not null,
+  target     text not null,
+  kind       text,
+  text       text,
+  handled    text
 );
 
-create table public.chat_log (
-  id       bigint generated always as identity primary key,
-  user_id  bigint references public.users(id) on delete set null,
-  room     text not null,
-  text     text not null,
-  at       timestamptz not null default now()
-);
-create index chat_log_at on public.chat_log (at desc);
-
-create table public.news (
-  id          bigint generated always as identity primary key,
-  title       text not null,
-  body        text not null,
-  image       text,
-  published   timestamptz not null default now()
+-- ---------- rooms ----------
+create table public.room_state (
+  room       text primary key,                            -- 'lobby'
+  layout     jsonb not null default '{}'::jsonb,          -- furni moved by moderators
+  updated_at timestamptz not null default now()
 );
 
--- weekly ranks for the Ranks page and the lobby board
-create view public.weekly_ranks as
-  select u.id, u.name, u.char, u.skin,
-         sum(mp.hits) * 1 + count(*) filter (where mp.won) * 5 + count(*) as points
-  from public.match_players mp
-  join public.matches m on m.id = mp.match_id
-  join public.users u on u.id = mp.user_id
-  where m.ended_at >= date_trunc('week', now())
-  group by u.id;
-
--- row-level security: everything is closed by default; the emulator's service key bypasses it
-alter table public.users        enable row level security;
-alter table public.sso_tickets  enable row level security;
-alter table public.inventory    enable row level security;
-alter table public.badges       enable row level security;
-alter table public.room_furni   enable row level security;
-alter table public.matches      enable row level security;
+-- browsers get nothing: RLS on, no policies; the server uses the service key
+alter table public.players       enable row level security;
+alter table public.sessions      enable row level security;
+alter table public.owned_skins   enable row level security;
+alter table public.owned_effects enable row level security;
+alter table public.badges        enable row level security;
+alter table public.crown_ledger  enable row level security;
+alter table public.matches       enable row level security;
 alter table public.match_players enable row level security;
-alter table public.bans         enable row level security;
-alter table public.chat_log     enable row level security;
-alter table public.news         enable row level security;
-
--- public read: profiles (no ban info), badges, owned skins, results and news are shown on the website
-create policy "read profiles"  on public.users        for select using (true);
-create policy "read badges"    on public.badges       for select using (true);
-create policy "read inventory" on public.inventory    for select using (true);
-create policy "read matches"   on public.matches      for select using (true);
-create policy "read players"   on public.match_players for select using (true);
-create policy "read news"      on public.news         for select using (true);
--- a signed-in player may only change their own hero and skin from the website (crowns, mod etc. only via the emulator)
-create policy "own look" on public.users for update using (auth.uid() = auth_id) with check (auth.uid() = auth_id);
-revoke update on public.users from anon, authenticated;
-grant update (char, skin) on public.users to authenticated;
--- tickets, bans and the chat log are never readable from the browser: no policies on purpose
+alter table public.bans          enable row level security;
+alter table public.mod_log       enable row level security;
+alter table public.reports       enable row level security;
+alter table public.room_state    enable row level security;
+revoke all on function public.award(bigint, integer, text, text) from public, anon, authenticated;
