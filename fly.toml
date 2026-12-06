@@ -1,5 +1,5 @@
 # Fly.io settings for the Snowstorm Emulator
-app = "snowstorm-emu"
+app = "snowstrom"
 primary_region = "arn"            # Stockholm: closest to Finland
 
 [build]
