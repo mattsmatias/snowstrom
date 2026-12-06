@@ -36,7 +36,7 @@ export class Grid {
   wp(x: number, y: number) { return this.w(Math.floor(x / this.T), Math.floor(y / this.T)); }
 
   seg(x1: number, y1: number, x2: number, y2: number) {
-    const L = Math.hypot(x2 - x1, y2 - y1), n = Math.max(1, Math.ceil(L / 3));
+    const L = Math.hypot(x2 - x1, y2 - y1), n = Math.max(1, Math.ceil(L / 2));   // every 2 px, same as the client
     for (let i = 0; i <= n; i++) if (!this.wp(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n)) return false;
     return true;
   }
