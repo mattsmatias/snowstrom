@@ -61,7 +61,7 @@ wss.on('connection', (ws, req) => {
       s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
       return;
     }
-    if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s); return; }
+    if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });
 

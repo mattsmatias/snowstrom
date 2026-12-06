@@ -9,7 +9,7 @@ export type C2S =
   | { h: 'hello'; v: number }                                  // first packet: protocol version
   | { h: 'login'; ticket: string }                             // SSO ticket from the website
   | { h: 'login_guest'; name?: string; char?: string; skin?: string } // only when the server runs with ALLOW_GUESTS
-  | { h: 'room_enter'; room: 'lobby' }
+  | { h: 'room_enter'; room: 'lobby'; x?: number; y?: number }   // where I already stand (used if it is on the floor)
   | { h: 'walk'; x: number; y: number }                       // walk to a point on the floor
   | { h: 'chat'; text: string }
   | { h: 'typing'; on: boolean }

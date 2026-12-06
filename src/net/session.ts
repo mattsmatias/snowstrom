@@ -45,7 +45,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'login': return str(o.ticket, 200) ? { h: 'login', ticket: o.ticket } : null;
     case 'login_guest': return (o.name === undefined || str(o.name, 20)) && (o.char === undefined || str(o.char, 20)) && (o.skin === undefined || str(o.skin, 24))
       ? { h: 'login_guest', name: o.name, char: o.char, skin: o.skin } : null;
-    case 'room_enter': return o.room === 'lobby' ? { h: 'room_enter', room: 'lobby' } : null;
+    case 'room_enter': return o.room === 'lobby' ? { h: 'room_enter', room: 'lobby', x: num(o.x, 0, 5000) ? o.x : undefined, y: num(o.y, 0, 5000) ? o.y : undefined } : null;
     case 'walk': return num(o.x, -500, 5000) && num(o.y, -500, 5000) ? { h: 'walk', x: o.x, y: o.y } : null;
     case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;
