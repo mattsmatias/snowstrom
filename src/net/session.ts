@@ -60,7 +60,22 @@ export function parsePacket(raw: string): C2S | null {
       if (v.efx === null || (str(v.efx, 20) && /^[a-z_]+$/.test(v.efx))) s.efx = v.efx;
       if (typeof v.afk === 'boolean') s.afk = v.afk;
       if (typeof v.cocoa === 'boolean') s.cocoa = v.cocoa;
+      if (Number.isInteger(v.dir) && v.dir >= 0 && v.dir <= 7) s.dir = v.dir;
+      if (v.fx === 1 || v.fx === -1) s.fx = v.fx;
       return { h: 'st', s };
+    }
+    case 'layout': {
+      const L = o.L; if (!L || typeof L !== 'object' || Array.isArray(L)) return null;
+      const keys = Object.keys(L); if (keys.length > 120) return null;
+      const out: any = {};
+      for (const k of keys) {
+        if (!/^[a-z0-9_]{1,24}$/.test(k)) return null;
+        const v = L[k]; if (!v || typeof v !== 'object') return null;
+        if (v.h === 1) { out[k] = { h: 1 }; continue; }
+        if (!num(v.x, -100, 5000) || !num(v.y, -100, 5000)) return null;
+        out[k] = { x: Math.round(v.x), y: Math.round(v.y), f: v.f ? 1 : 0, r: Number.isInteger(v.r) && v.r >= 0 && v.r <= 3 ? v.r : null };
+      }
+      return { h: 'layout', L: out };
     }
     case 'mod_auth': return str(o.key, 100) ? { h: 'mod_auth', key: o.key } : null;
     case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;

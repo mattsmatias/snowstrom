@@ -2,7 +2,7 @@
 // Positions are the server's: a walk request becomes a path computed here, and everyone gets the same path.
 import { Grid, type Pt } from '../game/grid.js';
 import { chatCheck } from '../game/chat.js';
-import type { C2S, PlayerView, PlayerState, S2C } from '../net/protocol.js';
+import type { C2S, PlayerView, PlayerState, S2C, Layout } from '../net/protocol.js';
 import type { Session } from '../net/session.js';
 import { logChat, saveLook } from '../db/db.js';
 
@@ -17,6 +17,8 @@ interface Player { s: Session; x: number; y: number; path: Pt[]; typing: boolean
 export class Lobby {
   readonly grid: Grid;
   private players = new Map<number, Player>();   // by user id
+  layout: Layout = {};                            // where the furni stand (moved by moderators); same for everyone
+  layoutSet = false;                              // false after a server start: the first moderator's saved layout restores it
 
   constructor(gridFile: string) {
     this.grid = new Grid(gridFile);
@@ -46,7 +48,7 @@ export class Lobby {
     const p: Player = { s, x, y, path: [], typing: false, st: {} };
     this.players.set(u.id, p);
     s.room = this;
-    s.send({ h: 'room', room: 'lobby', you: u.id, players: [...this.players.values()].map(q => this.view(q)) });
+    s.send({ h: 'room', room: 'lobby', you: u.id, players: [...this.players.values()].map(q => this.view(q)), layout: this.layout });
     this.broadcast({ h: 'player_in', p: this.view(p) }, u.id);
   }
 
@@ -82,6 +84,12 @@ export class Lobby {
         p.typing = false;
         this.broadcast({ h: 'said', id: u.id, text: r.txt });
         if (!u.guest) void logChat(u.id, 'lobby', r.txt);
+        return;
+      }
+      case 'layout': {
+        if (!u.mod) { s.send({ h: 'notice', key: 'no_rights' }); s.send({ h: 'layout', L: this.layout, by: '' }); return; }
+        this.layout = pk.L; this.layoutSet = true;
+        this.broadcast({ h: 'layout', L: this.layout, by: u.name }, u.id);
         return;
       }
       case 'st': {

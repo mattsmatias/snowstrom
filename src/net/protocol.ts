@@ -16,11 +16,16 @@ export type C2S =
   | { h: 'emote'; e: string }
   | { h: 'look'; char: string; skin: string }                 // changed hero / skin
   | { h: 'st'; s: PlayerState }                                // what others should see on me: effect, afk, cocoa cup
-  | { h: 'mod_auth'; key: string }                             // "/modkey": become a moderator without reconnecting
+  | { h: 'mod_auth'; key: string }
+  | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
   | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
-export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean }
+export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean; dir?: number; fx?: number }   // dir/fx: which way an idle player faces
+
+// lobby furni layout, as the client keeps it: id -> moved / turned / picked up ({h:1}); missing id = default place
+export type FurniSpot = { h: 1 } | { x: number; y: number; f: number; r: number | null };
+export type Layout = Record<string, FurniSpot>;
 
 // ---------- server -> client ----------
 export interface PlayerView {
@@ -40,7 +45,7 @@ export type S2C =
   | { h: 'welcome'; v: number; server: string }
   | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean } }
   | { h: 'auth_fail'; why: string }
-  | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[] }  // full room state on enter
+  | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout }  // full room state on enter
   | { h: 'player_in'; p: PlayerView }
   | { h: 'player_out'; id: number }
   | { h: 'moved'; id: number; x: number; y: number; path: [number, number][] }
@@ -48,6 +53,7 @@ export type S2C =
   | { h: 'typing'; id: number; on: boolean }
   | { h: 'emoted'; id: number; e: string }
   | { h: 'st'; id: number; s: PlayerState }
+  | { h: 'layout'; L: Layout; by: string }
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key
   | { h: 'restart'; inSec: number }            // server restarting soon (the client already shows this)
