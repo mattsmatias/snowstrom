@@ -47,7 +47,22 @@ export function parsePacket(raw: string): C2S | null {
       && (o.modKey === undefined || str(o.modKey, 100))
       ? { h: 'login_guest', name: o.name, char: o.char, skin: o.skin, modKey: o.modKey } : null;
     case 'room_enter': return o.room === 'lobby' ? { h: 'room_enter', room: 'lobby', x: num(o.x, 0, 5000) ? o.x : undefined, y: num(o.y, 0, 5000) ? o.y : undefined } : null;
-    case 'walk': return num(o.x, -500, 5000) && num(o.y, -500, 5000) ? { h: 'walk', x: o.x, y: o.y } : null;
+    case 'walk': {
+      if (!num(o.x, -500, 5000) || !num(o.y, -500, 5000)) return null;
+      let path: [number, number][] | undefined;
+      if (Array.isArray(o.path) && o.path.length >= 1 && o.path.length <= 80 && o.path.every((q: any) => Array.isArray(q) && q.length === 2 && num(q[0], -500, 5000) && num(q[1], -500, 5000)))
+        path = o.path.map((q: number[]) => [q[0], q[1]] as [number, number]);
+      return { h: 'walk', x: o.x, y: o.y, path };
+    }
+    case 'st': {
+      const v = o.s; if (!v || typeof v !== 'object') return null;
+      const s: any = {};
+      if (v.efx === null || (str(v.efx, 20) && /^[a-z_]+$/.test(v.efx))) s.efx = v.efx;
+      if (typeof v.afk === 'boolean') s.afk = v.afk;
+      if (typeof v.cocoa === 'boolean') s.cocoa = v.cocoa;
+      return { h: 'st', s };
+    }
+    case 'mod_auth': return str(o.key, 100) ? { h: 'mod_auth', key: o.key } : null;
     case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;
     case 'emote': return str(o.e, 16) && /^[a-z_]+$/.test(o.e) ? { h: 'emote', e: o.e } : null;

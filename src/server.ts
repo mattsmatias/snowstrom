@@ -12,7 +12,7 @@ import { useTicket, dbEnabled } from './db/db.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.3';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.4';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -64,6 +64,12 @@ wss.on('connection', (ws, req) => {
       if (!user) { s.send({ h: 'auth_fail', why: pk.h === 'login' ? 'ticket' : 'guests_off' }); return; }
       s.user = user; online.set(user.id, s);
       s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
+      return;
+    }
+    if (pk.h === 'mod_auth') {
+      const ok = MOD_KEY.length >= 12 && pk.key === MOD_KEY;
+      if (ok) { s.user.mod = true; console.log(`[mod] ${s.user.name} is now a moderator`); }
+      s.send({ h: 'notice', key: ok ? 'mod_ok' : MOD_KEY.length >= 12 ? 'mod_bad' : 'mod_off' });
       return;
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
