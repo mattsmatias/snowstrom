@@ -21,7 +21,7 @@ import { loadArena } from './game/battle.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-07.16';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-07.17';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -73,7 +73,7 @@ wss.on('connection', (ws, req) => {
     if (!s.helloOk) {
       if (pk.h !== 'hello') return;
       if (pk.v !== PROTOCOL) { s.close('Please refresh the game: a new version is out'); return; }
-      s.helloOk = true; s.send({ h: 'welcome', v: PROTOCOL, server: NAME }); return;
+      s.helloOk = true; s.send({ h: 'welcome', v: PROTOCOL, server: NAME, ver: VERSION }); return;
     }
     if (pk.h === 'ping') { s.send({ h: 'pong', t: pk.t }); return; }
     if (!s.user) { await authPacket(s, pk); return; }
@@ -130,7 +130,9 @@ async function watchClient() {
     for (const s of sessions) s.send({ h: 'update', inSec: sec });
   } catch { /* website not reachable right now */ }
 }
-watchClient(); setInterval(watchClient, 8000);
+// only an update of this server is announced to the players (they see it as a new version when they reconnect);
+// a change of the website alone shows nothing. CLIENT_WATCH=1 turns the old website watcher back on.
+if (process.env.CLIENT_WATCH) { watchClient(); setInterval(watchClient, 8000); }
 
 // ---- moderator commands ----
 let restartAt = 0;

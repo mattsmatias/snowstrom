@@ -70,5 +70,7 @@ Server version 2026-12-06.14 · Protocol 1
 * `/restart [s]` (moderators): countdown on every screen, then the server restarts and every game reconnects.
 * `/huolto on|off` (moderators): maintenance break, only moderators can log in; everyone else sees a maintenance screen
   that retries every 30 s.
-* New client on Vercel: the server watches the site and tells every game to show the update window and reload.
+* Updates: only an update of the game server shows the update window. After a server deploy every game reconnects, sees
+  a new server version in `welcome.ver`, shows the update window (10 s) and reloads. A change of the website alone shows
+  nothing; players get it the next time they load the game. (`CLIENT_WATCH=1` turns the old website watcher back on.)
 * Weekly prizes: when the week changes (Monday 00:00 UTC) the top 3 get 10 / 6 / 3 crowns, paid once.

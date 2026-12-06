@@ -3,8 +3,8 @@
 ## Pieces
 | What | Where | How it updates |
 |---|---|---|
-| Game client | GitHub `mattsmatias/snowstrom-client` → Vercel `snowstrom-client.vercel.app` | push to main = automatic deploy; the server notices the new version and every game shows the update window and reloads |
-| Game server | GitHub `mattsmatias/snowstrom` → Fly.io app `snowstrom` | Fly dashboard → app → **Deploy app** → **Start Deploy** (builds the Dockerfile from main) |
+| Game client | GitHub `mattsmatias/snowstrom-client` → Vercel `snowstrom-client.vercel.app` | push to main = automatic deploy; no notice to players (they get it on their next load) |
+| Game server | GitHub `mattsmatias/snowstrom` → Fly.io app `snowstrom` | Fly dashboard → app → **Deploy app** → **Start Deploy** (builds the Dockerfile from main); every game shows the update window and reloads |
 | Database | Supabase project `snowstorm` (org Snowstrom) | SQL editor: run `supabase/migrations/00N_*.sql` in order, **before** deploying a server that needs them |
 
 ## Fly.io

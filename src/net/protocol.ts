@@ -79,7 +79,7 @@ export interface PlayerView {
 }
 
 export type S2C =
-  | { h: 'welcome'; v: number; server: string }
+  | { h: 'welcome'; v: number; server: string; ver?: string }   // ver: server version (a new one after a reconnect = the server was updated)
   | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean }; prof?: unknown; save?: unknown; token?: string }
   | { h: 'prof'; p: unknown }                     // the server's values of my crowns, heroes, effects, wins, …
   | { h: 'top'; kind: string; rows: { name: string; char: string; score: number; wins: number; matches: number }[] }
