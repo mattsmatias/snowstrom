@@ -1,0 +1,33 @@
+# Fly.io settings for the Snowstorm Emulator
+app = "snowstorm-emu"
+primary_region = "arn"            # Stockholm: closest to Finland
+
+[build]
+
+[env]
+  PORT = "8080"
+  ALLOW_GUESTS = "1"              # beta: guests may play without an account; set "0" when the website login is live
+  # ALLOWED_ORIGINS = "https://snowstorm.vercel.app"   # only the real client may connect (set when the client is on Vercel)
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"      # a game server must stay on: players hold open connections
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "15s"
+  method = "GET"
+  path = "/health"
+  timeout = "3s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

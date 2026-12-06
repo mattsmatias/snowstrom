@@ -1,0 +1,59 @@
+// One connected client. Reads packets, checks their shape and rate, and hands them to the room it is in.
+import type { WebSocket } from 'ws';
+import { PROTOCOL, type C2S, type S2C } from './protocol.js';
+import type { ChatState } from '../game/chat.js';
+
+export interface User { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean; guest: boolean }
+
+let nextSid = 1;
+
+export class Session {
+  readonly sid = nextSid++;
+  user: User | null = null;
+  room: { leave(s: Session): void; handle(s: Session, p: C2S): void } | null = null;
+  helloOk = false;
+  chat: ChatState = { last: 0, prev: '', rep: 0 };
+  private tokens = 40;          // packet budget: refills 20 per second, burst 40
+  private lastRefill = Date.now();
+  lastSeen = Date.now();
+
+  constructor(readonly ws: WebSocket, readonly ip: string) {}
+
+  send(p: S2C) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(p)); }
+
+  close(why: string) { this.send({ h: 'error', why }); this.ws.close(4000, why.slice(0, 100)); }
+
+  /** false when the client is sending too much: the packet is dropped */
+  spend(): boolean {
+    const now = Date.now();
+    this.tokens = Math.min(40, this.tokens + (now - this.lastRefill) / 1000 * 20); this.lastRefill = now;
+    if (this.tokens < 1) return false;
+    this.tokens -= 1; return true;
+  }
+}
+
+const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+
+/** Turns raw text into a known packet, or null if anything about it is off. Unknown fields are ignored. */
+export function parsePacket(raw: string): C2S | null {
+  if (raw.length > 2000) return null;
+  let o: any; try { o = JSON.parse(raw); } catch { return null; }
+  if (!o || typeof o !== 'object' || typeof o.h !== 'string') return null;
+  switch (o.h) {
+    case 'hello': return num(o.v, 0, 1e6) ? { h: 'hello', v: o.v } : null;
+    case 'login': return str(o.ticket, 200) ? { h: 'login', ticket: o.ticket } : null;
+    case 'login_guest': return (o.name === undefined || str(o.name, 20)) && (o.char === undefined || str(o.char, 20)) && (o.skin === undefined || str(o.skin, 24))
+      ? { h: 'login_guest', name: o.name, char: o.char, skin: o.skin } : null;
+    case 'room_enter': return o.room === 'lobby' ? { h: 'room_enter', room: 'lobby' } : null;
+    case 'walk': return num(o.x, -500, 5000) && num(o.y, -500, 5000) ? { h: 'walk', x: o.x, y: o.y } : null;
+    case 'chat': return str(o.text, 300) ? { h: 'chat', text: o.text } : null;
+    case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;
+    case 'emote': return str(o.e, 16) && /^[a-z_]+$/.test(o.e) ? { h: 'emote', e: o.e } : null;
+    case 'look': return str(o.char, 20) && str(o.skin, 24) ? { h: 'look', char: o.char, skin: o.skin } : null;
+    case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
+  }
+  return null;
+}
+
+export { PROTOCOL };

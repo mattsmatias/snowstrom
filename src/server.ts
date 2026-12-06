@@ -1,0 +1,87 @@
+// Snowstorm Emulator: the game server. It serves only the client's WebSocket connection (/ws) and a health check;
+// the website (sign up, news, profiles) lives separately on Vercel and shares the same Supabase database.
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { Session, parsePacket, PROTOCOL, type User } from './net/session.js';
+import { Lobby, CHARS } from './rooms/lobby.js';
+import { useTicket, dbEnabled } from './db/db.js';
+
+const PORT = Number(process.env.PORT ?? 8080);
+const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
+const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
+const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
+const here = dirname(fileURLToPath(import.meta.url));
+
+const lobby = new Lobby(join(here, '..', 'data', 'lobby_grid.json'));
+const sessions = new Set<Session>();
+const online = new Map<number, Session>();   // user id -> session
+let guestId = 1_000_000_000;                 // guest ids never collide with database ids
+
+const http = createServer((req, res) => {
+  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, online: online.size, lobby: lobby.count })); return; }
+  res.writeHead(404); res.end();
+});
+
+const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 4096 });
+
+wss.on('connection', (ws, req) => {
+  const origin = req.headers.origin ?? '';
+  if (ORIGINS.length && !ORIGINS.includes(origin)) { ws.close(4003, 'origin'); return; }
+  const ip = (req.headers['fly-client-ip'] as string) ?? req.socket.remoteAddress ?? '';
+  const s = new Session(ws, ip);
+  sessions.add(s);
+
+  ws.on('message', async (data, isBinary) => {
+    s.lastSeen = Date.now();
+    if (isBinary) return;
+    if (!s.spend()) return;                       // flooding: drop
+    const pk = parsePacket(data.toString());
+    if (!pk) return;
+    if (!s.helloOk) {
+      if (pk.h !== 'hello') return;
+      if (pk.v !== PROTOCOL) { s.close('Please refresh the game: a new version is out'); return; }
+      s.helloOk = true; s.send({ h: 'welcome', v: PROTOCOL, server: NAME }); return;
+    }
+    if (pk.h === 'ping') { s.send({ h: 'pong', t: pk.t }); return; }
+    if (!s.user) {
+      let user: User | null = null;
+      if (pk.h === 'login') {
+        const row = await useTicket(pk.ticket);
+        if (row && row.banned_until && new Date(row.banned_until) > new Date()) { s.send({ h: 'auth_fail', why: 'banned' }); return; }
+        if (row) user = { id: row.id, name: row.name, char: row.char, skin: row.skin, crowns: row.crowns, mod: row.mod, guest: false };
+      } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
+        const char = pk.char && CHARS.includes(pk.char) ? pk.char : CHARS[Math.floor(Math.random() * CHARS.length)];
+        const name = (pk.name ?? '').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 14) || `Guest${(guestId % 10000)}`;
+        user = { id: ++guestId, name, char, skin: pk.skin && /^[a-z0-9_]{1,24}$/.test(pk.skin) ? pk.skin : 'perus', crowns: 0, mod: false, guest: true };
+      }
+      if (!user) { s.send({ h: 'auth_fail', why: pk.h === 'login' ? 'ticket' : 'guests_off' }); return; }
+      s.user = user; online.set(user.id, s);
+      s.send({ h: 'auth_ok', user: { id: user.id, name: user.name, char: user.char, skin: user.skin, crowns: user.crowns, mod: user.mod } });
+      return;
+    }
+    if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s); return; }
+    s.room?.handle(s, pk);
+  });
+
+  ws.on('close', () => {
+    sessions.delete(s);
+    s.room?.leave(s);
+    if (s.user && online.get(s.user.id) === s) online.delete(s.user.id);
+  });
+  ws.on('error', () => ws.terminate());
+});
+
+// drop connections that went silent (phone locked, network gone): clients ping every 10 s
+setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) if (s.lastSeen < dead) s.ws.terminate(); }, 10_000);
+
+// on deploy Fly sends SIGINT/SIGTERM: tell clients first, they show "server restarting" and reconnect
+let stopping = false;
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
+  if (stopping) return; stopping = true;
+  for (const s of sessions) s.send({ h: 'restart', inSec: 3 });
+  setTimeout(() => { for (const s of sessions) s.ws.close(1012, 'restart'); http.close(); process.exit(0); }, 1500);
+});
+
+http.listen(PORT, () => console.log(`[snowstorm] ${NAME} on :${PORT}  db=${dbEnabled() ? 'supabase' : 'off'}  guests=${ALLOW_GUESTS ? 'on' : 'off'}`));
