@@ -55,7 +55,7 @@ export class Lobby {
   private snapshot(you: number): S2C {
     return { h: 'room', room: 'lobby', you, players: [...this.players.values()].map(q => this.view(q)), layout: this.layout, rs: this.roomState() };
   }
-  setMod(id: number) { const p = this.players.get(id); if (p) this.broadcast({ h: 'modflag', id, mod: true }); }
+  setMod(id: number, mod = true) { const p = this.players.get(id); if (p) { p.s.user!.mod = mod; this.broadcast({ h: 'modflag', id, mod }); } }
 
   // ---- hidden treasure: the server hides it, everyone sees the same box, the first one there gets it ----
   private trSpot(): Pt | null {

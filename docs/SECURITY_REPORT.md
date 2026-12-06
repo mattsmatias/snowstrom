@@ -31,8 +31,10 @@ Date: 2026-12-06 · Server 2026-12-06.14
 ## Chat, messages, moderation
 * Chat and private messages: no links, no code, rate limits, moderator mutes apply to both. Private messages only
   between accepted friends.
-* Moderator rights come from the database (`players.mod`) or the `MOD_KEY` secret; every moderator action is written
-  to `mod_log`. Bans (name / IP, timed or permanent) are kept in the database.
+* Ranks in the database: 1 player (every new account), 2 moderator, 3 admin. Only an admin can change ranks; the
+  `MOD_KEY` secret makes the logged-in account an admin once and is never stored in the browser (an older client
+  that saved it and sent it for every account on the device was fixed). Every moderator action and rank change is
+  written to `mod_log`. Bans (name / IP, timed or permanent) are kept in the database.
 * Reports are stored in `reports`.
 
 ## Transport

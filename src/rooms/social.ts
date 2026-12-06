@@ -74,7 +74,7 @@ export class Social {
         const b = (r.save?.bdg ?? {}) as { earned?: Record<string, unknown>; sel?: string };
         const wk = (await import('../game/accounts.js')).weekKey();
         s.send({ h: 'pub', p: { name: r.name, char: r.char, skin: r.skins[r.char] ?? 'perus', matches: r.matches, wins: Object.values(r.wins).reduce((a, x) => a + Number(x || 0), 0), best: r.best,
-          week: r.weekKey === wk ? r.scoreWeek : 0, all: r.scoreAll, earned: Object.keys(b.earned ?? {}).slice(0, 80), fav: typeof b.sel === 'string' ? b.sel : null, mod: r.mod } });
+          week: r.weekKey === wk ? r.scoreWeek : 0, all: r.scoreAll, earned: Object.keys(b.earned ?? {}).slice(0, 80), fav: typeof b.sel === 'string' ? b.sel : null, mod: r.mod, rank: r.rank } });
         return;
       }
       case 'report': {

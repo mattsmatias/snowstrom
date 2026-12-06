@@ -20,11 +20,13 @@
 2. `002_accounts.sql` – account columns, `buy_item()`, `match_reward()`, `use_pouch()`
 3. `003_grants.sql` – grants for the server role only
 4. `004_social.sql` – friends, messages, weekly prizes
+5. `005_ranks.sql` – ranks (1 player, 2 moderator, 3 admin)
 
-All four are applied in production.
+All five are applied in production.
 
 ## Moderator commands (chat)
-* `/modkey <key>` – become a moderator on this device
+* `/modkey <key>` – the owner's key (`MOD_KEY`): makes the logged-in account an admin, stored in the database (needed once; the key is not kept in the browser)
+* `/arvo <name> moderaattori|pelaaja` (also `/rank`) – admins only: make a player a moderator or a player again
 * `/restart [seconds]` – restart the server with a countdown on every screen
 * `/huolto on` / `/huolto off` (also `/maint`) – maintenance break: only moderators can log in
 

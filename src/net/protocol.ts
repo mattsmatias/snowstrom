@@ -50,7 +50,7 @@ export type C2S =
   | { h: 'bi'; a: 'move' | 'throw' | 'pick'; x?: number; y?: number }   // battle input: what my player wants to do
   | { h: 'sync' }                                              // send me the whole room again (tab came back from the background)
   | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
-  | { h: 'cmd'; c: 'restart' | 'maint_on' | 'maint_off'; sec?: number }                 // moderator command ("/restart" in the chat)
+  | { h: 'cmd'; c: 'restart' | 'maint_on' | 'maint_off' | 'rank'; sec?: number; who?: string; rank?: number }   // rank: admin sets a player's rank (1 player, 2 moderator)                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
 export type ModCmd = 'warn' | 'mute' | 'unmute' | 'kick' | 'ban' | 'unban' | 'roommsg' | 'warnroom' | 'lock' | 'unlock' | 'shut' | 'open' | 'kickall' | 'close';

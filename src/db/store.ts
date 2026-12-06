@@ -3,7 +3,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export interface Profile {
-  id: number; name: string; email: string; crowns: number; mod: boolean;
+  id: number; name: string; email: string; crowns: number; mod: boolean; rank: number;   // rank: 1 player, 2 moderator, 3 admin (mod = rank >= 2)
   char: string; skins: Record<string, string>; fx: string[]; fxOn: string | null; unlocked: string[];
   ballBoost: number; wins: Record<string, number>; matches: number; scoreAll: number; scoreWeek: number; weekKey: string | null; best: number;
   save: Record<string, unknown>;
@@ -52,6 +52,7 @@ export interface Store {
   dmRead(id: number, from: number): Promise<void>;
   report(by: string, target: string, kind: string, text: string): Promise<void>;
   byName(name: string): Promise<PlayerRow | null>;
+  setRank(id: number, rank: number): Promise<void>;
 }
 
 const DEF_SKINS = { ruska: 'perus', usva: 'perus', river: 'perus', kaiku: 'perus', sammal: 'perus', ankkuri: 'perus', silmu: 'perus', lohkare: 'perus', kajo: 'perus', halo: 'perus' };
@@ -60,7 +61,7 @@ export const START_CROWNS = 70;
 
 // ---------------- production ----------------
 function rowFrom(r: any): PlayerRow {
-  return { id: Number(r.id), name: r.name, email: r.email ?? '', crowns: r.crowns, mod: !!r.mod, char: r.char, skins: { ...DEF_SKINS, ...(r.skins ?? {}) },
+  return { id: Number(r.id), name: r.name, email: r.email ?? '', crowns: r.crowns, rank: Number(r.rank ?? (r.mod ? 2 : 1)), mod: Number(r.rank ?? (r.mod ? 2 : 1)) >= 2, char: r.char, skins: { ...DEF_SKINS, ...(r.skins ?? {}) },
     fx: r.fx ?? [], fxOn: r.fx_on ?? null, unlocked: r.unlocked ?? [], ballBoost: r.ball_boost ?? 0, wins: { ...DEF_WINS, ...(r.wins ?? {}) },
     matches: r.matches ?? 0, scoreAll: r.score_all ?? 0, scoreWeek: r.score_week ?? 0, weekKey: r.week_key ?? null, best: r.best ?? 0, save: r.save ?? {}, passHash: r.pass_hash };
 }
@@ -131,6 +132,7 @@ class SupabaseStore implements Store {
   }
   async dmRead(id: number, from: number) { await this.one(this.sb.from('messages').update({ read: true }).eq('to_id', id).eq('from_id', from).eq('read', false)); }
   async report(by: string, target: string, kind: string, text: string) { await this.one(this.sb.from('reports').insert({ by_name: by, target, kind, text })); }
+  async setRank(id: number, rank: number) { await this.one(this.sb.from('players').update({ rank, mod: rank >= 2 }).eq('id', id)); }
   async byName(name: string) { const d = await this.one(this.sb.from('players').select('*').ilike('name', name.replace(/[%_\\]/g, '')).maybeSingle()); return d ? rowFrom(d) : null; }
 }
 
@@ -143,7 +145,7 @@ class MemoryStore implements Store {
   async byId(id: number) { return this.players.get(id) ?? null; }
   async nameTaken(name: string) { return [...this.players.values()].some(p => p.name.toLowerCase() === name.toLowerCase()); }
   async create(p: { name: string; email: string; passHash: string; char: string }) {
-    const r: PlayerRow = { id: ++this.seq, name: p.name, email: p.email, passHash: p.passHash, crowns: START_CROWNS, mod: false, char: p.char, skins: { ...DEF_SKINS }, fx: [], fxOn: null, unlocked: [], ballBoost: 0, wins: { ...DEF_WINS }, matches: 0, scoreAll: 0, scoreWeek: 0, weekKey: null, best: 0, save: {} };
+    const r: PlayerRow = { id: ++this.seq, name: p.name, email: p.email, passHash: p.passHash, crowns: START_CROWNS, mod: false, rank: 1, char: p.char, skins: { ...DEF_SKINS }, fx: [], fxOn: null, unlocked: [], ballBoost: 0, wins: { ...DEF_WINS }, matches: 0, scoreAll: 0, scoreWeek: 0, weekKey: null, best: 0, save: {} };
     this.players.set(r.id, r); return r;
   }
   async sessionAdd(h: string, id: number, days: number) { this.sessions.set(h, { id, exp: Date.now() + days * 864e5 }); }
@@ -205,7 +207,8 @@ class MemoryStore implements Store {
   /** tests only: set a player's weekly score */
   setWeek(id: number, week: string, score: number) { const p = this.players.get(id); if (p) { p.weekKey = week; p.scoreWeek = score; } }
   /** tests only: make someone a moderator */
-  setMod(id: number) { const p = this.players.get(id); if (p) p.mod = true; }
+  setMod(id: number) { void this.setRank(id, 3); }
+  async setRank(id: number, rank: number) { const p = this.players.get(id); if (p) { p.rank = rank; p.mod = rank >= 2; } }
 }
 
 const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_KEY;

@@ -28,7 +28,7 @@ export function weekKey(d = new Date()) { const x = new Date(Date.UTC(d.getUTCFu
 
 /** what the client keeps in its SAVE for the values the server owns */
 export function clientProfile(p: Profile) {
-  return { id: p.id, name: p.name, crowns: p.crowns, mod: p.mod, char: p.char, skin: p.skins, fx: p.fx, fxOn: p.fxOn, unlocked: p.unlocked, ballBoost: p.ballBoost,
+  return { id: p.id, name: p.name, crowns: p.crowns, mod: p.mod, rank: p.rank, char: p.char, skin: p.skins, fx: p.fx, fxOn: p.fxOn, unlocked: p.unlocked, ballBoost: p.ballBoost,
     wins: p.wins, matches: p.matches, score: { all: p.scoreAll, week: p.weekKey === weekKey() ? p.scoreWeek : 0, wk: weekKey() }, best: p.best, tourWins: Number(p.save.tourWins) || 0, srv: p.save.srv ?? {} };
 }
 

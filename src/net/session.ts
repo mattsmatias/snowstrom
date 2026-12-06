@@ -4,7 +4,7 @@ import { PROTOCOL, type C2S, type S2C } from './protocol.js';
 import type { ChatState } from '../game/chat.js';
 
 import type { Profile } from '../db/store.js';
-export interface User { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean; guest: boolean }
+export interface User { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean; guest: boolean; rank?: number }
 
 let nextSid = 1;
 
@@ -130,7 +130,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;
     case 'emote': return str(o.e, 16) && /^[a-z_]+$/.test(o.e) ? { h: 'emote', e: o.e } : null;
     case 'look': return str(o.char, 20) && str(o.skin, 24) ? { h: 'look', char: o.char, skin: o.skin } : null;
-    case 'cmd': return ['restart', 'maint_on', 'maint_off'].includes(o.c) && (o.sec === undefined || num(o.sec, 5, 600)) ? { h: 'cmd', c: o.c, sec: o.sec } : null;
+    case 'cmd': return ['restart', 'maint_on', 'maint_off', 'rank'].includes(o.c) && (o.sec === undefined || num(o.sec, 5, 600)) && (o.who === undefined || str(o.who, 20)) && (o.rank === undefined || [1, 2].includes(o.rank)) ? { h: 'cmd', c: o.c, sec: o.sec, who: o.who, rank: o.rank } : null;
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
   }
   return null;

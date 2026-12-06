@@ -21,7 +21,7 @@ import { loadArena } from './game/battle.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-07.15';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-07.16';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,8 +82,9 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'save') { if (s.prof) { const d: Record<string, unknown> = { ...pk.data }; for (const k of SAVE_PROTECTED) { delete d[k]; if (k in s.prof.save) d[k] = s.prof.save[k]; } s.prof.save = d; saveSoon(s); } return; }
     if (pk.h === 'top') { const rows = await store.top(pk.kind, weekKey(), 50).catch(() => []); s.send({ h: 'top', kind: pk.kind, rows }); return; }
     if (pk.h === 'mod_auth') {
+      // the owner's key: makes THIS account an admin, stored in the database (the key is not needed again)
       const ok = MOD_KEY.length >= 12 && pk.key === MOD_KEY;
-      if (ok) { s.user.mod = true; lobby.setMod(s.user.id); console.log(`[mod] ${s.user.name} is now a moderator`); }
+      if (ok) { await store.setRank(s.user.id, 3).catch(() => {}); s.user.mod = true; s.user.rank = 3; if (s.prof) { s.prof.mod = true; s.prof.rank = 3; } lobby.setMod(s.user.id); void store.modLog(s.user.name, 'admin_key', s.user.name, {}).catch(() => {}); console.log(`[mod] ${s.user.name} is now an admin`); void sendProfile(s); }
       s.send({ h: 'notice', key: ok ? 'mod_ok' : MOD_KEY.length >= 12 ? 'mod_bad' : 'mod_off' });
       return;
     }
@@ -135,6 +136,22 @@ watchClient(); setInterval(watchClient, 8000);
 let restartAt = 0;
 function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
   if (!s.user?.mod) { s.send({ h: 'notice', key: 'no_rights' }); return; }
+  if (pk.c === 'rank') {   // only admins: make a player a moderator or a player again
+    if ((s.user.rank ?? 1) < 3) { s.send({ h: 'notice', key: 'no_rights' }); return; }
+    void (async () => {
+      const t = pk.who ? await store.byName(pk.who) : null;
+      if (!t) { s.send({ h: 'notice', key: 'f_not_found' }); return; }
+      if (t.rank >= 3) { s.send({ h: 'notice', key: 'rank_admin' }); return; }
+      const rank = pk.rank === 2 ? 2 : 1;
+      await store.setRank(t.id, rank);
+      void store.modLog(s.user!.name, 'rank', t.name, { rank }).catch(() => {});
+      const o = online.get(t.id);
+      if (o?.user) { o.user.rank = rank; if (o.prof) { o.prof.rank = rank; o.prof.mod = rank >= 2; } lobby.setMod(t.id, rank >= 2); if (o.user) o.user.mod = rank >= 2; void sendProfile(o); o.send({ h: 'notice', key: rank >= 2 ? 'rank_now_mod' : 'rank_now_player' }); }
+      s.send({ h: 'notice', key: rank >= 2 ? 'rank_set_mod' : 'rank_set_player' });
+      console.log(`[rank] ${s.user!.name}: ${t.name} -> ${rank}`);
+    })().catch(e => console.warn('[rank]', e.message));
+    return;
+  }
   if (pk.c === 'maint_on' || pk.c === 'maint_off') {
     maint = pk.c === 'maint_on';
     void store.layoutSet('_maint', { on: maint }).catch(() => {});
@@ -212,7 +229,7 @@ async function authPacket(s: Session, pk: C2S) {
   const old = online.get(row.id); if (old && old !== s) { if (old.room && 'drop' in old.room) (old.room as unknown as { drop(s: Session): void }).drop(old); else old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
   const prof = profileOf(row);
   s.prof = prof; s.token = token;
-  s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false };
+  s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false, rank: row.rank };
   online.set(row.id, s); void store.seen(row.id).catch(() => {});
   s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
   if (!mm.rejoin(s)) s.send({ h: 'm_none' });
@@ -221,7 +238,7 @@ async function authPacket(s: Session, pk: C2S) {
   if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
 }
 /** the server's values after a change: crowns, heroes, effects, … */
-export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = s.user.mod || r.mod; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
+export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = r.mod; s.user.rank = r.rank; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
 async function buyPacket(s: Session, pk: Extract<C2S, { h: 'buy' }>) {
   if (!s.user || !s.prof) return;
   const r = await store.byId(s.user.id); if (!r) return;
