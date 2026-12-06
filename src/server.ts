@@ -9,22 +9,27 @@ import type { C2S } from './net/protocol.js';
 import { Lobby, CHARS } from './rooms/lobby.js';
 import { useTicket, dbEnabled } from './db/db.js';
 import { banFor, banMinutes } from './game/mod.js';
+import { Matchmaker } from './rooms/matches.js';
+import { loadArena } from './game/battle.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' || !dbEnabled();   // local test mode: guests only
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.8';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.9';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
 
 const lobby = new Lobby(join(here, '..', 'data', 'lobby_grid.json'));
+loadArena('arena3', join(here, '..', 'data', 'arena3.json'));
+loadArena('arena5', join(here, '..', 'data', 'arena5.json'));
+const mm = new Matchmaker(s => lobby.enter(s), s => lobby.leave(s));
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 let guestId = 1_000_000_000;                 // guest ids never collide with database ids
 
 const http = createServer((req, res) => {
-  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count })); return; }
+  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, matches: mm.matches })); return; }
   res.writeHead(404); res.end();
 });
 
@@ -76,13 +81,15 @@ wss.on('connection', (ws, req) => {
       return;
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
+    if (pk.h === 'q_join') { mm.join(s, pk.mode); return; }
+    if (pk.h === 'q_leave') { mm.leaveQueue(s); return; }
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });
 
   ws.on('close', () => {
     sessions.delete(s);
-    s.room?.leave(s);
+    s.room?.leave(s); mm.drop(s);
     if (s.user && online.get(s.user.id) === s) online.delete(s.user.id);
   });
   ws.on('error', () => ws.terminate());
@@ -115,6 +122,7 @@ function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
     if (restartAt) { s.send({ h: 'notice', key: 'restart_running' }); return; }
     const sec = Math.round(pk.sec ?? 30);
     restartAt = Date.now() + sec * 1000;
+    mm.closed = true;   // no new matches start before the restart
     console.log(`[mod] ${s.user.name} restarts the server in ${sec} s`);
     for (const x of sessions) x.send({ h: 'restart_soon', inSec: sec, by: s.user.name });
     setTimeout(() => {

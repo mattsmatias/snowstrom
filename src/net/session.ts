@@ -78,6 +78,9 @@ export function parsePacket(raw: string): C2S | null {
       return { h: 'layout', L: out };
     }
     case 'sync': return { h: 'sync' };
+    case 'q_join': return o.mode === '3v3' || o.mode === '5v5' ? { h: 'q_join', mode: o.mode } : null;
+    case 'q_leave': return { h: 'q_leave' };
+    case 'bi': return ['move', 'throw', 'pick'].includes(o.a) && (o.a === 'pick' || (num(o.x, -500, 5000) && num(o.y, -500, 5000))) ? { h: 'bi', a: o.a, x: o.x, y: o.y } : null;
     case 'tr_open': return { h: 'tr_open' };
     case 'mod': {
       const C = ['warn', 'mute', 'unmute', 'kick', 'ban', 'unban', 'roommsg', 'warnroom', 'lock', 'unlock', 'shut', 'open', 'kickall', 'close'];
