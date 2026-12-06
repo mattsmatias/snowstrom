@@ -16,4 +16,9 @@ Tool: `npx tsx test/load2.ts ws://localhost:8090/ws <lobbyClients> <matches> 15`
 - Outliers: single max values of 1.1 s and 7.7 s appeared while 50–100 clients were connecting in a burst (event loop busy with the joins); p95 was not affected. To be re-measured on Fly.
 - Real network: ping from Finland to Fly arn measured 28 ms in the browser; expected p95 for an action = server time (~1 ms) + one round trip.
 
-Not measured yet: client FPS on phones during matches, behaviour with artificial 50/100/200 ms latency and packet loss, load on the real Fly machine.
+## Fly.io (production, 2026-12-06)
+100 simultaneous WebSocket clients from one browser to `wss://snowstrom.fly.dev/ws`: 100 / 100 connected, 2 000 pings,
+RTT p50 35 ms, p95 250 ms (one browser running 100 sockets); with 50 clients RTT p50 28 ms, p95 69 ms. Details in
+REALTIME_TEST_REPORT.md.
+
+Not measured yet: client FPS on phones during matches, artificial latency / packet loss.
