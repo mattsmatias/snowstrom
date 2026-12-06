@@ -6,6 +6,7 @@
 import type { Session } from '../net/session.js';
 import { CHARS } from './lobby.js';
 import { store } from '../db/store.js';
+import { bump } from '../game/srvstats.js';
 
 export interface TTeam { n: number; chars: string[]; str: number }          // n: name index in the client's list, -1 = your team
 export interface TMatch { a: number | null; b: number | null; w: number | null; sc?: [number, number] }   // team indexes
@@ -81,6 +82,7 @@ export function resolve(s: Session, t: Tour, matchId: string, won: boolean, sc: 
   t.bonus = bonus;
   if (s.prof && t.place === 1) s.prof.save.tourWins = (Number(s.prof.save.tourWins) || 0) + 1;
   keep(s, t);
+  if (bonus) void bump(s.user!.id, { crownsEarned: bonus, finals: reason === 'final' ? 1 : 0, tourWins: reason === 'champ' ? 1 : 0 }).catch(() => {});
   if (bonus) void store.award(s.user!.id, bonus, 'tour_' + reason, `tour:${t.id}:${reason}`).then(paid).catch(e => console.warn('[tour award]', e.message));
   return bonus;
 }

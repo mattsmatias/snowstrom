@@ -97,6 +97,15 @@ export function parsePacket(raw: string): C2S | null {
     case 'p_kick': return num(o.who, 1, 1e12) ? { h: 'p_kick', who: o.who } : null;
     case 'p_leave': return { h: 'p_leave' };
     case 'p_get': return { h: 'p_get' };
+    case 'f_list': return { h: 'f_list' };
+    case 'f_add': return (o.id === undefined || num(o.id, 1, 1e12)) && (o.name === undefined || str(o.name, 20)) && (o.id !== undefined || o.name !== undefined) ? { h: 'f_add', id: o.id, name: o.name } : null;
+    case 'f_accept': return num(o.id, 1, 1e12) ? { h: 'f_accept', id: o.id } : null;
+    case 'f_del': return num(o.id, 1, 1e12) ? { h: 'f_del', id: o.id } : null;
+    case 'dm_send': return num(o.to, 1, 1e12) && str(o.text, 300) ? { h: 'dm_send', to: o.to, text: o.text } : null;
+    case 'dm_hist': return num(o.with, 1, 1e12) ? { h: 'dm_hist', with: o.with } : null;
+    case 'dm_read': return num(o.from, 1, 1e12) ? { h: 'dm_read', from: o.from } : null;
+    case 'pub': return str(o.name, 20) ? { h: 'pub', name: o.name } : null;
+    case 'report': return str(o.who, 40) && str(o.reason, 60) && (o.text === undefined || str(o.text, 500)) ? { h: 'report', who: o.who, reason: o.reason, text: o.text } : null;
     case 't_new': return { h: 't_new' };
     case 't_play': return { h: 't_play' };
     case 'bi': return ['move', 'throw', 'pick'].includes(o.a) && (o.a === 'pick' || (num(o.x, -500, 5000) && num(o.y, -500, 5000))) ? { h: 'bi', a: o.a, x: o.x, y: o.y } : null;
@@ -121,7 +130,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'typing': return typeof o.on === 'boolean' ? { h: 'typing', on: o.on } : null;
     case 'emote': return str(o.e, 16) && /^[a-z_]+$/.test(o.e) ? { h: 'emote', e: o.e } : null;
     case 'look': return str(o.char, 20) && str(o.skin, 24) ? { h: 'look', char: o.char, skin: o.skin } : null;
-    case 'cmd': return o.c === 'restart' && (o.sec === undefined || num(o.sec, 5, 600)) ? { h: 'cmd', c: 'restart', sec: o.sec } : null;
+    case 'cmd': return ['restart', 'maint_on', 'maint_off'].includes(o.c) && (o.sec === undefined || num(o.sec, 5, 600)) ? { h: 'cmd', c: o.c, sec: o.sec } : null;
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
   }
   return null;

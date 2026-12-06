@@ -9,6 +9,7 @@ import { store } from '../db/store.js';
 import { weekKey } from '../game/accounts.js';
 import * as T from './tour.js';
 import type { Parties } from './party.js';
+import { bump } from '../game/srvstats.js';
 
 export type Mode = '3v3' | '5v5';
 type AnyMode = Mode | 'tour';
@@ -45,7 +46,11 @@ class MatchRoom {
         if (st.uid === null) continue;                  // bots and players who quit
         const s = this.members.get(st.uid) ?? this.mm.sessionOf(st.uid);   // a player who dropped still gets the result
         const res = w < 0 ? 'draw' : w === st.team ? 'win' : 'loss', ch = b.chars.find(c => c.id === st.id)!.ch;
-        void store.matchReward(st.uid, { match: b.id, mode: this.mode, s0: b.score[0], s1: b.score[1], team: st.team, result: res, hits: st.hits, kos: st.kos, char: ch, week: weekKey() })
+        const uid = st.uid, mates = b.stats().filter(x => x.team === st.team && x.uid !== null && x.uid !== uid).map(x => x.uid!);
+        const party = this.mm.parties?.of(uid), withParty = !!party && mates.some(m => party.members.includes(m));
+        void this.mm.beforeReward().then(() => store.matchReward(uid, { match: b.id, mode: this.mode, s0: b.score[0], s1: b.score[1], team: st.team, result: res, hits: st.hits, kos: st.kos, char: ch, week: weekKey() }))
+          .then(r => { if (!r) return; const win = res === 'win';
+            return bump(uid, { matches: 1, wins: win ? 1 : 0, ['wins' + (this.mode === '5v5' ? '5' : this.mode === 'tour' ? 'T' : '3')]: win ? 1 : 0, tour: this.mode === 'tour' ? 1 : 0, partyMatches: withParty ? 1 : 0, crownsEarned: r.crowns, hits: st.hits, kos: st.kos }); })
           
           .then(() => { const cur = this.mm.sessionOf(st.uid!); if (cur) void this.mm.profileChanged(cur); }).catch(e => console.warn('[reward]', e.message));
       }
@@ -82,10 +87,13 @@ export class Matchmaker {
   profileChanged: (s: Session) => Promise<void> = async () => {};
   parties: Parties | null = null;
   sessionOf: (uid: number) => Session | undefined = () => undefined;
-  constructor(private toLobby: (s: Session) => void, private fromLobby: (s: Session) => void) {
+  beforeReward: () => Promise<void> = async () => {};   // weekly prizes are decided before a new week's points count
+  constructor(private toLobby: (s: Session) => void, private fromLobby: (s: Session, door?: string) => void) {
     setInterval(() => this.tick(), 250);
   }
   get matches() { return this.rooms.size; }
+  /** players waiting in each queue (Match Board) */
+  counts() { const n = (m: Mode) => this.q[m].reduce((a, g) => a + g.ss.length, 0); return { q3: n('3v3'), q5: n('5v5'), m: this.rooms.size }; }
   inQueue(s: Session) { return (Object.keys(this.q) as Mode[]).find(m => this.q[m].some(x => x.ss.includes(s))) ?? null; }
 
   join(s: Session, mode: Mode) {
@@ -157,7 +165,7 @@ export class Matchmaker {
     this.rooms.add(room);
     for (const x of players) {
       const s = x.s, u = s.user!;
-      this.fromLobby(s);                       // leaves the lobby: others see them go
+      this.fromLobby(s, mode);                 // leaves the lobby: others see them go
       room.members.set(u.id, s); s.room = room;
       const me = slots.find(sl => sl.uid === u.id)!;
       s.send({ h: 'm_start', id, mode, arena: ARENA[mode], size: N, you: { team: me.team, slot: me.slot }, slots, time: room.battle.time });
@@ -171,24 +179,41 @@ export class Matchmaker {
     if (s.room instanceof MatchRoom || this.inQueue(s)) return;
     const np = T.nextPlay(s); if (!np) { s.send({ h: 't_state', t: T.view(T.get(s)) }); return; }
     const { t, me, opp } = np, u = s.user!, names = BOT_NAMES.slice().sort(() => Math.random() - .5);
+    // my party plays with me: up to two members who are in the lobby take my team's other places
+    const P = this.parties, pt = P?.of(u.id);
+    const mates = pt && pt.members.length > 1 && pt.leader === u.id ? P!.sessions(pt).filter(x => x !== s && !(x.room instanceof MatchRoom) && !this.inQueue(x)).slice(0, 2) : [];
     const slots: Slot[] = [{ team: 0, slot: 0, uid: u.id, name: u.name, ch: u.char, skin: u.skin }];
-    for (let i = 1; i < 3; i++) slots.push({ team: 0, slot: i, uid: null, name: '🤖 ' + names.pop(), ch: me.chars[i], skin: 'perus' });
+    for (let i = 1; i < 3; i++) { const m = mates[i - 1]?.user;
+      slots.push(m ? { team: 0, slot: i, uid: m.id, name: m.name, ch: m.char, skin: m.skin } : { team: 0, slot: i, uid: null, name: '🤖 ' + names.pop(), ch: me.chars[i], skin: 'perus' }); }
     for (let i = 0; i < 3; i++) slots.push({ team: 1, slot: i, uid: null, name: '🤖 ' + names.pop(), ch: opp.chars[i], skin: 'perus' });
     const id = 't' + Date.now().toString(36) + (++this.seq);
     const battle = new Battle(id, ARENA.tour, 3, slots); battle.tour = true;
     if (process.env.TOUR_TEST_WIN) battle.idleTeam = 1;   // tests: the other team stands still, so my team wins
     const room = new MatchRoom(this, battle, 'tour');
     t.playing = id;
+    const mateIds = mates.map(x => x.user!.id);
     room.onDecided = w => {
       const cur = this.sessionOf(u.id) ?? s;
       const bonus = T.resolve(cur, t, id, w === 0, [battle.score[0], battle.score[1]], () => void this.profileChanged(this.sessionOf(u.id) ?? s));
-      cur.send({ h: 't_state', t: T.view(t), bonus, match: id });
+      const view = T.view(t);
+      cur.send({ h: 't_state', t: view, bonus, match: id });
+      // party members: the same bracket result and the same bonus crowns (paid once each)
+      for (const mid of mateIds) {
+        const ms = this.sessionOf(mid);
+        if (bonus) { const reason = t.place === 1 ? 'champ' : 'final';
+          void store.award(mid, bonus, 'tour_' + reason, `tour:${t.id}:${reason}`).then(() => bump(mid, { crownsEarned: bonus, finals: reason === 'final' ? 1 : 0, tourWins: reason === 'champ' ? 1 : 0 }))
+            .then(() => { const x = this.sessionOf(mid); if (x) void this.profileChanged(x); }).catch(e => console.warn('[tour award]', e.message)); }
+        ms?.send({ h: 't_state', t: view, bonus, match: id, party: true });
+      }
     };
     this.rooms.add(room);
-    this.fromLobby(s); room.members.set(u.id, s); s.room = room;
-    s.send({ h: 'm_start', id, mode: 'tour', arena: ARENA.tour, size: 3, you: { team: 0, slot: 0 }, slots, time: battle.time, opp: opp.n, round: t.round });
-    if (s.prof && s.prof.ballBoost > 0) void store.usePouch(u.id).then(ok => { if (ok) { battle.pouch(u.id); void this.profileChanged(s); } }).catch(() => {});
-    console.log(`[tour] ${id} round ${t.round} for ${u.name}`);
+    for (const x of [s, ...mates]) {
+      const xu = x.user!, me2 = slots.find(sl => sl.uid === xu.id)!;
+      this.fromLobby(x, 'tour'); room.members.set(xu.id, x); x.room = room;
+      x.send({ h: 'm_start', id, mode: 'tour', arena: ARENA.tour, size: 3, you: { team: 0, slot: me2.slot }, slots, time: battle.time, opp: opp.n, round: t.round });
+      if (x.prof && x.prof.ballBoost > 0) void store.usePouch(xu.id).then(ok => { if (ok) { battle.pouch(xu.id); void this.profileChanged(x); } }).catch(() => {});
+    }
+    console.log(`[tour] ${id} round ${t.round} for ${u.name}${mates.length ? ' + party ' + mates.length : ''}`);
   }
   /** after a login: back into my running match, if I dropped out of one */
   rejoin(s: Session) {

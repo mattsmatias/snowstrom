@@ -10,6 +10,8 @@ export interface Profile {
 }
 export interface PlayerRow extends Profile { passHash: string }
 export interface MatchResult { match: string; mode: string; s0: number; s1: number; team: number; result: 'win' | 'loss' | 'draw'; hits: number; kos: number; char: string; week: string }
+export interface Friend { id: number; name: string; char: string; skin: string; status: 'ok' | 'in' | 'out'; unread: number }   // in = they asked me, out = I asked them
+export interface DM { id: number; from: number; to: number; text: string; at: number; read: boolean }
 export interface Ban { name: string | null; ip: string | null; until: string | null }
 
 export interface Store {
@@ -36,6 +38,20 @@ export interface Store {
   layoutGet(room: string): Promise<Record<string, unknown> | null>;
   layoutSet(room: string, L: Record<string, unknown>): Promise<void>;
   top(kind: 'all' | 'week', week: string, n: number): Promise<{ name: string; char: string; score: number; wins: number; matches: number }[]>;
+  // weekly prizes
+  weekTop(week: string, n: number): Promise<{ id: number; score: number }[]>;
+  weekPaid(week: string): Promise<boolean>;
+  weekPrize(week: string, place: number, id: number, score: number, crowns: number): Promise<boolean>;   // false = already paid
+  // friends + private messages
+  friends(id: number): Promise<Friend[]>;
+  friendAsk(from: number, to: number): Promise<'sent' | 'accepted' | 'exists'>;
+  friendAccept(id: number, from: number): Promise<boolean>;
+  friendDel(a: number, b: number): Promise<void>;
+  dmAdd(from: number, to: number, text: string): Promise<DM>;
+  dmList(a: number, b: number, n: number): Promise<DM[]>;
+  dmRead(id: number, from: number): Promise<void>;
+  report(by: string, target: string, kind: string, text: string): Promise<void>;
+  byName(name: string): Promise<PlayerRow | null>;
 }
 
 const DEF_SKINS = { ruska: 'perus', usva: 'perus', river: 'perus', kaiku: 'perus', sammal: 'perus', ankkuri: 'perus', silmu: 'perus', lohkare: 'perus', kajo: 'perus', halo: 'perus' };
@@ -83,6 +99,39 @@ class SupabaseStore implements Store {
     const d = (await this.one(q)) ?? [];
     return d.map((r: any) => ({ name: r.name, char: r.char, score: kind === 'all' ? r.score_all : r.score_week, wins: Object.values(r.wins ?? {}).reduce((a: number, b: any) => a + Number(b || 0), 0), matches: r.matches }));
   }
+  async weekTop(week: string, n: number) { const d = (await this.one(this.sb.from('players').select('id,score_week').eq('week_key', week).gt('score_week', 0).order('score_week', { ascending: false }).order('id').limit(n))) ?? []; return d.map((r: any) => ({ id: r.id, score: r.score_week })); }
+  async weekPaid(week: string) { const d = await this.one(this.sb.from('week_prizes').select('place').eq('week', week).limit(1)); return !!(d && d.length); }
+  async weekPrize(week: string, place: number, id: number, score: number, crowns: number) {
+    const r = await this.sb.from('week_prizes').insert({ week, place, player_id: id, score, crowns });
+    if (r.error) { if (r.error.code === '23505') return false; throw new Error(r.error.message); }
+    await this.award(id, crowns, 'week_prize', 'week:' + week); return true;
+  }
+  async friends(id: number) {
+    const rows = ((await this.one(this.sb.from('friends').select('from_id,to_id,status').or(`from_id.eq.${id},to_id.eq.${id}`))) ?? []) as any[];
+    if (!rows.length) return [];
+    const ids = rows.map(r => r.from_id === id ? r.to_id : r.from_id);
+    const ps = ((await this.one(this.sb.from('players').select('id,name,char,skins').in('id', ids))) ?? []) as any[];
+    const un = ((await this.one(this.sb.from('messages').select('from_id').eq('to_id', id).eq('read', false))) ?? []) as any[];
+    return rows.map(r => { const o = r.from_id === id ? r.to_id : r.from_id, p = ps.find(x => x.id === o);
+      return { id: o, name: p?.name ?? '?', char: p?.char ?? 'ruska', skin: p?.skins?.[p?.char] ?? 'perus', status: r.status === 'ok' ? 'ok' : r.from_id === id ? 'out' : 'in', unread: un.filter(u => u.from_id === o).length } as Friend; });
+  }
+  async friendAsk(from: number, to: number) {
+    const back = await this.one(this.sb.from('friends').select('status').eq('from_id', to).eq('to_id', from).maybeSingle());
+    if (back) { if (back.status === 'ok') return 'exists'; await this.one(this.sb.from('friends').update({ status: 'ok' }).eq('from_id', to).eq('to_id', from)); return 'accepted'; }
+    const r = await this.sb.from('friends').insert({ from_id: from, to_id: to });
+    if (r.error) { if (r.error.code === '23505') return 'exists'; throw new Error(r.error.message); }
+    return 'sent';
+  }
+  async friendAccept(id: number, from: number) { const d = await this.one(this.sb.from('friends').update({ status: 'ok' }).eq('from_id', from).eq('to_id', id).eq('status', 'pending').select('from_id')); return !!(d && d.length); }
+  async friendDel(a: number, b: number) { await this.one(this.sb.from('friends').delete().or(`and(from_id.eq.${a},to_id.eq.${b}),and(from_id.eq.${b},to_id.eq.${a})`)); }
+  async dmAdd(from: number, to: number, text: string) { const r = await this.one(this.sb.from('messages').insert({ from_id: from, to_id: to, text }).select('id,at').single()); return { id: r.id, from, to, text, at: Date.parse(r.at), read: false }; }
+  async dmList(a: number, b: number, n: number) {
+    const d = ((await this.one(this.sb.from('messages').select('id,from_id,to_id,text,at,read').or(`and(from_id.eq.${a},to_id.eq.${b}),and(from_id.eq.${b},to_id.eq.${a})`).order('at', { ascending: false }).limit(n))) ?? []) as any[];
+    return d.reverse().map(r => ({ id: r.id, from: r.from_id, to: r.to_id, text: r.text, at: Date.parse(r.at), read: r.read }));
+  }
+  async dmRead(id: number, from: number) { await this.one(this.sb.from('messages').update({ read: true }).eq('to_id', id).eq('from_id', from).eq('read', false)); }
+  async report(by: string, target: string, kind: string, text: string) { await this.one(this.sb.from('reports').insert({ by_name: by, target, kind, text })); }
+  async byName(name: string) { const d = await this.one(this.sb.from('players').select('*').ilike('name', name.replace(/[%_\\]/g, '')).maybeSingle()); return d ? rowFrom(d) : null; }
 }
 
 // ---------------- local tests ----------------
@@ -134,6 +183,27 @@ class MemoryStore implements Store {
     return [...this.players.values()].filter(p => kind === 'all' || p.weekKey === week).sort((a, b) => (kind === 'all' ? b.scoreAll - a.scoreAll : b.scoreWeek - a.scoreWeek)).slice(0, n)
       .map(p => ({ name: p.name, char: p.char, score: kind === 'all' ? p.scoreAll : p.scoreWeek, wins: Object.values(p.wins).reduce((a, b) => a + b, 0), matches: p.matches }));
   }
+  private wp = new Map<string, number>(); private fr: { from: number; to: number; status: 'pending' | 'ok' }[] = []; private dms: DM[] = []; private dmSeq = 0;
+  async weekTop(week: string, n: number) { return [...this.players.values()].filter(p => p.weekKey === week && p.scoreWeek > 0).sort((a, b) => b.scoreWeek - a.scoreWeek || a.id - b.id).slice(0, n).map(p => ({ id: p.id, score: p.scoreWeek })); }
+  async weekPaid(week: string) { return [...this.wp.keys()].some(k => k.startsWith(week + ':')); }
+  async weekPrize(week: string, place: number, id: number, _score: number, crowns: number) { const k = week + ':' + place; if (this.wp.has(k)) return false; this.wp.set(k, id); await this.award(id, crowns, 'week_prize', 'week:' + week); return true; }
+  async friends(id: number) {
+    return this.fr.filter(f => f.from === id || f.to === id).map(f => { const o = f.from === id ? f.to : f.from, p = this.players.get(o)!;
+      return { id: o, name: p.name, char: p.char, skin: p.skins[p.char] ?? 'perus', status: f.status === 'ok' ? 'ok' : f.from === id ? 'out' : 'in', unread: this.dms.filter(d => d.to === id && d.from === o && !d.read).length } as Friend; });
+  }
+  async friendAsk(from: number, to: number) {
+    const back = this.fr.find(f => f.from === to && f.to === from); if (back) { if (back.status === 'ok') return 'exists' as const; back.status = 'ok'; return 'accepted' as const; }
+    if (this.fr.some(f => f.from === from && f.to === to)) return 'exists' as const; this.fr.push({ from, to, status: 'pending' }); return 'sent' as const;
+  }
+  async friendAccept(id: number, from: number) { const f = this.fr.find(x => x.from === from && x.to === id && x.status === 'pending'); if (!f) return false; f.status = 'ok'; return true; }
+  async friendDel(a: number, b: number) { this.fr = this.fr.filter(f => !((f.from === a && f.to === b) || (f.from === b && f.to === a))); }
+  async dmAdd(from: number, to: number, text: string) { const d = { id: ++this.dmSeq, from, to, text, at: Date.now(), read: false }; this.dms.push(d); return d; }
+  async dmList(a: number, b: number, n: number) { return this.dms.filter(d => (d.from === a && d.to === b) || (d.from === b && d.to === a)).slice(-n); }
+  async dmRead(id: number, from: number) { for (const d of this.dms) if (d.to === id && d.from === from) d.read = true; }
+  async report(by: string, target: string, kind: string, text: string) { console.log('[report]', by, '->', target, kind, text); }
+  async byName(name: string) { return [...this.players.values()].find(p => p.name.toLowerCase() === name.toLowerCase()) ?? null; }
+  /** tests only: set a player's weekly score */
+  setWeek(id: number, week: string, score: number) { const p = this.players.get(id); if (p) { p.weekKey = week; p.scoreWeek = score; } }
   /** tests only: make someone a moderator */
   setMod(id: number) { const p = this.players.get(id); if (p) p.mod = true; }
 }

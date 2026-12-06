@@ -12,13 +12,16 @@ import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_
 import { banFor, banMinutes, bans } from './game/mod.js';
 import * as Tour from './rooms/tour.js';
 import { Parties } from './rooms/party.js';
+import { Social } from './rooms/social.js';
+import { payWeek, startWeekly, weekTestReset, lastWeekKey } from './game/weekly.js';
+import { srvInit } from './game/srvstats.js';
 import { Matchmaker } from './rooms/matches.js';
 import { loadArena } from './game/battle.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-06.13';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-06.14';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,14 +29,28 @@ const here = dirname(fileURLToPath(import.meta.url));
 const lobby = new Lobby(join(here, '..', 'data', 'lobby_grid.json'));
 loadArena('arena3', join(here, '..', 'data', 'arena3.json'));
 loadArena('arena5', join(here, '..', 'data', 'arena5.json'));
-const mm = new Matchmaker(s => lobby.enter(s), s => lobby.leave(s));
+const mm = new Matchmaker(s => lobby.enter(s), (s, door) => lobby.leave(s, door));
 lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties; mm.sessionOf = uid => online.get(uid);
+const social = new Social(online, n => lobby.muted(n));
+let maint = false;   // maintenance break: only moderators get in
+void store.layoutGet('_maint').then(v => { maint = !!(v && (v as { on?: boolean }).on); if (maint) console.log('[maint] maintenance break is on'); }).catch(() => {});
+startWeekly(online, s => sendProfile(s));
+srvInit(uid => online.get(uid));
+mm.beforeReward = payWeek;
+// Match Board: real queue numbers to everyone, when they change
+let boardKey = '';
+setInterval(() => { const c = mm.counts(), k = JSON.stringify(c); if (k === boardKey) return; boardKey = k; const m = JSON.stringify({ h: 'board', ...c }); for (const x of online.values()) if (x.ws.readyState === 1) x.ws.send(m); }, 2000);
 let guestId = 1_000_000_000;                 // guest ids never collide with database ids
 
 const http = createServer((req, res) => {
+  if (process.env.TEST_HOOKS && memoryStore && req.url?.startsWith('/test/week')) {   // local tests only: give players last week's points, then pay
+    const q = new URL(req.url, 'http://x').searchParams;
+    for (const part of (q.get('set') ?? '').split(',').filter(Boolean)) { const [id, sc] = part.split(':').map(Number); memoryStore.setWeek(id, lastWeekKey(), sc); }
+    weekTestReset(); void payWeek().then(() => { res.writeHead(200); res.end('ok'); }); return;
+  }
   if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, matches: mm.matches })); return; }
   res.writeHead(404); res.end();
 });
@@ -73,6 +90,7 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h === 'q_join') { mm.join(s, pk.mode); return; }
     if (pk.h === 'q_leave') { mm.leaveQueue(s); return; }
+    if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => console.warn('[social]', e.message)); return; }
     if (pk.h === 'p_invite') { parties.invite(s, pk.to); return; }
     if (pk.h === 'p_answer') { parties.answer(s, pk.from, pk.yes); return; }
     if (pk.h === 'p_mode') { parties.setMode(s, pk.mode); return; }
@@ -89,7 +107,7 @@ wss.on('connection', (ws, req) => {
     sessions.delete(s);
     if (s.room && 'drop' in s.room) (s.room as unknown as { drop(s: Session): void }).drop(s); else s.room?.leave(s);
     mm.drop(s);
-    if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); }
+    if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); social.loggedOut(s.user.id); }
   });
   ws.on('error', () => ws.terminate());
 });
@@ -117,6 +135,15 @@ watchClient(); setInterval(watchClient, 8000);
 let restartAt = 0;
 function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
   if (!s.user?.mod) { s.send({ h: 'notice', key: 'no_rights' }); return; }
+  if (pk.c === 'maint_on' || pk.c === 'maint_off') {
+    maint = pk.c === 'maint_on';
+    void store.layoutSet('_maint', { on: maint }).catch(() => {});
+    void store.modLog(s.user.name, pk.c, null, {}).catch(() => {});
+    console.log(`[maint] ${s.user.name}: maintenance ${maint ? 'on' : 'off'}`);
+    s.send({ h: 'notice', key: maint ? 'maint_on' : 'maint_off' });
+    if (maint) for (const x of sessions) if (x.user && !x.user.mod) { x.send({ h: 'kicked', why: 'maint' }); setTimeout(() => x.ws.close(4004, 'maintenance'), 300); }
+    return;
+  }
   if (pk.c === 'restart') {
     if (restartAt) { s.send({ h: 'notice', key: 'restart_running' }); return; }
     const sec = Math.round(pk.sec ?? 30);
@@ -180,6 +207,7 @@ async function authPacket(s: Session, pk: C2S) {
   if (!row) return;
   const b = row.mod ? null : banFor(row.name, s.ip);
   if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => s.ws.close(4002, 'banned'), 200); return; }
+  if (maint && !row.mod) { s.send({ h: 'kicked', why: 'maint' }); s.send({ h: 'auth_fail', why: 'maintenance' }); setTimeout(() => s.ws.close(4004, 'maintenance'), 300); return; }
   if (!token && pk.h !== 'login_guest') { token = newToken(); await store.sessionAdd(tokenHash(token), row.id, SESSION_DAYS).catch(() => {}); }
   const old = online.get(row.id); if (old && old !== s) { if (old.room && 'drop' in old.room) (old.room as unknown as { drop(s: Session): void }).drop(old); else old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
   const prof = profileOf(row);
@@ -187,7 +215,9 @@ async function authPacket(s: Session, pk: C2S) {
   s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false };
   online.set(row.id, s); void store.seen(row.id).catch(() => {});
   s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
-  if (!mm.rejoin(s)) s.send({ h: 'm_none' });   // back into a match I dropped out of, or: no match running for me
+  if (!mm.rejoin(s)) s.send({ h: 'm_none' });
+  s.send({ h: 'board', ...mm.counts() });
+  void social.loggedIn(s);   // back into a match I dropped out of, or: no match running for me
   if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
 }
 /** the server's values after a change: crowns, heroes, effects, … */

@@ -20,7 +20,7 @@ const HEROES: Record<string, { cost: number; ltd?: boolean }> = { river: { cost:
 const LTD_END = Date.UTC(2027, 1, 1);
 const EFFECTS: Record<string, number> = { hiutale: 15, tahti: 25, pyorre: 35, revontuli: 50 };
 const POUCHES: Record<string, { n: number; cost: number }> = { one: { n: 1, cost: 3 }, three: { n: 3, cost: 7 } };
-export const SAVE_PROTECTED = ['crowns', 'unlocked', 'fx', 'fxOn', 'ballBoost', 'wins', 'matches', 'score', 'best', 'mod', 'char', 'skin', 'lastAwarded', 'gift20', 'gift50', 'tour', 'tourWins'];
+export const SAVE_PROTECTED = ['crowns', 'unlocked', 'fx', 'fxOn', 'ballBoost', 'wins', 'matches', 'score', 'best', 'mod', 'char', 'skin', 'lastAwarded', 'gift20', 'gift50', 'tour', 'tourWins', 'srv'];
 
 export function heroOwned(p: Profile, ch: string) { return STARTERS.includes(ch) || p.unlocked.includes('hero:' + ch); }
 /** Monday-based week, like the client's weekKey() */
@@ -29,7 +29,7 @@ export function weekKey(d = new Date()) { const x = new Date(Date.UTC(d.getUTCFu
 /** what the client keeps in its SAVE for the values the server owns */
 export function clientProfile(p: Profile) {
   return { id: p.id, name: p.name, crowns: p.crowns, mod: p.mod, char: p.char, skin: p.skins, fx: p.fx, fxOn: p.fxOn, unlocked: p.unlocked, ballBoost: p.ballBoost,
-    wins: p.wins, matches: p.matches, score: { all: p.scoreAll, week: p.weekKey === weekKey() ? p.scoreWeek : 0, wk: weekKey() }, best: p.best, tourWins: Number(p.save.tourWins) || 0 };
+    wins: p.wins, matches: p.matches, score: { all: p.scoreAll, week: p.weekKey === weekKey() ? p.scoreWeek : 0, wk: weekKey() }, best: p.best, tourWins: Number(p.save.tourWins) || 0, srv: p.save.srv ?? {} };
 }
 
 export type BuyResult = { ok: true; prof: Profile } | { ok: false; why: string };

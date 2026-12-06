@@ -35,13 +35,22 @@ export type C2S =
   | { h: 'p_kick'; who: number }                              // party: leader removes a member
   | { h: 'p_leave' }                                          // party: leave (or disband if I am the last)
   | { h: 'p_get' }
+  | { h: 'f_list' }                                            // my friends
+  | { h: 'f_add'; id?: number; name?: string }                  // friend request (or accept theirs)
+  | { h: 'f_accept'; id: number }
+  | { h: 'f_del'; id: number }                                  // remove a friend / decline / cancel a request
+  | { h: 'dm_send'; to: number; text: string }                  // private message to a friend
+  | { h: 'dm_hist'; with: number }                              // the last messages with a friend
+  | { h: 'dm_read'; from: number }
+  | { h: 'pub'; name: string }                                  // a player's public profile card
+  | { h: 'report'; who: string; reason: string; text?: string } // report a player (moderators see it)
   | { h: 't_get' }                                             // my tournament bracket
   | { h: 't_new' }                                             // start a new tournament (only after the last one ended)
   | { h: 't_play' }                                            // play my next bracket match
   | { h: 'bi'; a: 'move' | 'throw' | 'pick'; x?: number; y?: number }   // battle input: what my player wants to do
   | { h: 'sync' }                                              // send me the whole room again (tab came back from the background)
   | { h: 'layout'; L: Layout }                                 // moderator moved / turned / picked up lobby furni                             // "/modkey": become a moderator without reconnecting
-  | { h: 'cmd'; c: 'restart'; sec?: number }                 // moderator command ("/restart" in the chat)
+  | { h: 'cmd'; c: 'restart' | 'maint_on' | 'maint_off'; sec?: number }                 // moderator command ("/restart" in the chat)
   | { h: 'ping'; t: number };
 
 export type ModCmd = 'warn' | 'mute' | 'unmute' | 'kick' | 'ban' | 'unban' | 'roommsg' | 'warnroom' | 'lock' | 'unlock' | 'shut' | 'open' | 'kickall' | 'close';
@@ -77,7 +86,7 @@ export type S2C =
   | { h: 'auth_fail'; why: string }
   | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout; rs: RoomState }  // full room state on enter
   | { h: 'player_in'; p: PlayerView }
-  | { h: 'player_out'; id: number }
+  | { h: 'player_out'; id: number; door?: string }
   | { h: 'moved'; id: number; x: number; y: number; path: [number, number][] }
   | { h: 'said'; id: number; text: string }
   | { h: 'typing'; id: number; on: boolean }
@@ -92,12 +101,22 @@ export type S2C =
   | { h: 'p_state'; p: PartyView | null; why?: string }      // my party (null = not in a party)
   | { h: 'p_inv'; from: { id: number; name: string; ch: string; skin: string }; mode: string }   // someone invites me
   | { h: 'p_ans'; who: number; name?: string; yes: boolean; why?: string }   // answer to my invite
+  | { h: 'f_list'; list: unknown[] }
+  | { h: 'f_req'; from: { id: number; name: string; char: string; skin: string } }   // someone wants to be my friend
+  | { h: 'f_new'; id: number; name: string }   // a friend request was accepted
+  | { h: 'f_on'; id: number; on: boolean }     // a friend came online / went offline
+  | { h: 'dm'; m: unknown; name: string }      // a private message (mine echoed back, or a friend's)
+  | { h: 'dm_hist'; with: number; list: unknown[] }
+  | { h: 'week_prize'; place: number; crowns: number; week: string }   // I won a weekly prize
+  | { h: 'maint'; on: boolean }
+  | { h: 'pub'; p: unknown }
+  | { h: 'board'; q3: number; q5: number; m: number }   // Match Board: players in the queues, matches running                // maintenance break
   | { h: 'm_none' }                          // after login: no running match of mine (it ended while I was away)
-  | { h: 't_state'; t: unknown; bonus?: number; match?: string }   // my tournament bracket (after a match: the bonus crowns it paid)
+  | { h: 't_state'; t: unknown; bonus?: number; match?: string; party?: boolean }   // my tournament bracket (after a match: the bonus crowns it paid)
   | { h: 'm_end'; id: string; sc: [number, number]; win: number; tb?: boolean; stats: { id: number; uid: number | null; team: number; hits: number; kos: number; throws: number }[] }
   | { h: 'tr'; t: TreasureView }               // hidden treasure appeared / was opened / disappeared (same for everyone)
   | { h: 'modded'; c: ModCmd; who?: string; by: string; min?: number; text?: string; until?: number }   // a moderator acted: everyone shows it
-  | { h: 'kicked'; why: 'kick' | 'ban' | 'close'; min?: number }   // you were removed by a moderator
+  | { h: 'kicked'; why: 'kick' | 'ban' | 'close' | 'maint'; min?: number }   // you were removed by a moderator
   | { h: 'modflag'; id: number; mod: boolean }             // a new game version is on the website: everyone counts down together, then reloads
   | { h: 'looked'; id: number; char: string; skin: string }
   | { h: 'notice'; key: string }               // short message for the toast; the client translates the key

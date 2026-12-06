@@ -161,11 +161,11 @@ export class Lobby {
     this.broadcast({ h: 'player_in', p: this.view(p) }, u.id);
   }
 
-  leave(s: Session) {
+  leave(s: Session, door?: string) {   // door: went through this match gate (others watch them walk in)
     const u = s.user; if (!u) return;
     const p = this.players.get(u.id); if (!p || p.s !== s) return;
     this.players.delete(u.id); s.room = null;
-    this.broadcast({ h: 'player_out', id: u.id });
+    this.broadcast(door ? { h: 'player_out', id: u.id, door } : { h: 'player_out', id: u.id });
   }
 
   handle(s: Session, pk: C2S) {
