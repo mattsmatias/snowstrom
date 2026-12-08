@@ -4,6 +4,9 @@ import { PROTOCOL, type C2S, type S2C } from './protocol.js';
 import type { ChatState } from '../game/chat.js';
 
 import type { Profile } from '../db/store.js';
+
+// PixelLab avatar figure string: <cat>-<set>[-<colour>] joined with '.', e.g. hd-pl_base-1.ch-pl_jacket-3 (checked again by the lobby)
+const FIG_RE = /^(hd|hr|hat|ch|lg|sh|gl)-[a-z0-9_]{1,40}(-\d{1,2})?(\.(hd|hr|hat|ch|lg|sh|gl)-[a-z0-9_]{1,40}(-\d{1,2})?){0,7}$/;
 export interface User { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean; guest: boolean; rank?: number }
 
 let nextSid = 1;
@@ -65,6 +68,7 @@ export function parsePacket(raw: string): C2S | null {
       if (typeof v.cocoa === 'boolean') s.cocoa = v.cocoa;
       if (Number.isInteger(v.dir) && v.dir >= 0 && v.dir <= 7) s.dir = v.dir;
       if (v.fx === 1 || v.fx === -1) s.fx = v.fx;
+      if (v.fig === null || (str(v.fig, 300) && FIG_RE.test(v.fig))) s.fig = v.fig;
       return { h: 'st', s };
     }
     case 'layout': {

@@ -23,6 +23,28 @@ const FURNI_HOME: Record<string, Pt> = { snowman: [1035, 531], hoop: [387, 570],
 const nextTr = () => Date.now() + (TR_TEST ? 120_000 : (15 + Math.random() * 15) * 60_000);
 function trRoll() { let r = Math.random() * 100; for (const [n, p] of TR_PRIZES) { if (r < p) return n; r -= p; } return 1; }
 
+// PixelLab avatars (client: avatar/pixellab/catalog.json). There is no clothing shop on the server yet, so everyone owns
+// the starter wardrobe: these sets in their basic colours. Rare colours (hair 6, fabric 12) are refused until they can be owned.
+const AVATAR_SETS: Record<string, { cat: string; colors: number[] }> = {
+  pl_base: { cat: 'hd', colors: [1, 2, 3, 4, 5, 6, 7] },
+  pl_pants: { cat: 'lg', colors: [1, 2, 3, 4, 7, 8, 11] },
+  pl_shoes: { cat: 'sh', colors: [1, 2, 3, 7, 11] },
+  pl_jacket: { cat: 'ch', colors: [1, 2, 3, 4, 5, 6, 9, 10, 11] },
+  pl_hair: { cat: 'hr', colors: [1, 2, 3, 4, 5] },
+  pl_beanie: { cat: 'hat', colors: [1, 2, 3, 4, 6, 9, 11] },
+};
+export function figOk(fig: string): boolean {
+  const seen = new Set<string>();
+  for (const part of fig.split('.')) {
+    const [cat, set, col] = part.split('-');
+    const a = AVATAR_SETS[set];
+    if (!a || a.cat !== cat || seen.has(cat)) return false;
+    if (!a.colors.includes(col ? Number(col) : 1)) return false;
+    seen.add(cat);
+  }
+  return seen.has('hd');
+}
+
 interface Player { s: Session; x: number; y: number; path: Pt[]; typing: boolean; st: PlayerState }
 
 export class Lobby {
@@ -214,6 +236,7 @@ export class Lobby {
       }
       case 'st': {
         if (pk.s.efx && s.prof && !s.prof.fx.includes(pk.s.efx)) delete pk.s.efx;   // only effects you own
+        if (pk.s.fig && !figOk(pk.s.fig)) delete pk.s.fig;                           // only approved sets in colours everyone owns
         Object.assign(p.st, pk.s);
         this.broadcast({ h: 'st', id: u.id, s: p.st }, u.id);
         return;

@@ -58,7 +58,7 @@ export interface TreasureView { on: boolean; x: number; y: number; left: number;
 export interface RoomState { snow: number; lockLeft: number; tr: TreasureView | null }
 export type ActKind = 'hoop' | 'snow' | 'cocoa' | 'vend' | 'beacon';
 export type ActData = Record<string, number | boolean>;
-export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean; dir?: number; fx?: number }   // dir/fx: which way an idle player faces
+export interface PlayerState { efx?: string | null; afk?: boolean; cocoa?: boolean; dir?: number; fx?: number; fig?: string | null }   // dir/fx: which way an idle player faces; fig: PixelLab avatar figure (null = hero)
 
 // lobby furni layout, as the client keeps it: id -> moved / turned / picked up ({h:1}); missing id = default place
 export type FurniSpot = { h: 1 } | { x: number; y: number; f: number; r: number | null };
