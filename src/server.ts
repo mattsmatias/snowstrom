@@ -22,7 +22,7 @@ import { makeAula } from './rooms/pixel.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-11.2';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-11.3';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -114,6 +114,7 @@ wss.on('connection', (ws, req) => {
     mm.drop(s);
     if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); social.loggedOut(s.user.id); }
   });
+  ws.on('pong', () => { s.lastSeen = Date.now(); });
   ws.on('error', () => ws.terminate());
 });
 
@@ -183,8 +184,9 @@ function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
   }
 }
 
-// drop connections that went silent (phone locked, network gone): clients ping every 10 s
-setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) if (s.lastSeen < dead) s.ws.terminate(); }, 10_000);
+// drop connections that went silent (phone locked, network gone). Clients ping every 10 s, but a browser slows the timers
+// of a tab in the background, so the server also sends WebSocket ping frames: the browser answers them itself (pong), even then.
+setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) { if (s.lastSeen < dead) s.ws.terminate(); else if (s.ws.readyState === 1) s.ws.ping(); } }, 10_000);
 
 // on deploy Fly sends SIGINT/SIGTERM: tell clients first, they show "server restarting" and reconnect
 let stopping = false;

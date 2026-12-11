@@ -93,4 +93,6 @@ The server owns the positions: the path is computed here with the client's own a
 
 Client -> server: `px_enter` · `px_walk {x,y}` · `px_chat {text}` (max 100, same rules as the lobby chat) · `px_typing {on}` · `px_dir {dir 0-7}` · `px_motto {text}` (max 38, saved on the account as save.pxMotto) · `px_rot {i}` (furniture index)
 Server -> client: `px_room {room, furni, me, users}` · `px_join {u}` · `px_left {id}` · `px_step {id,x,y,nx,ny,dir}` (a step starts now; 0.5 s straight, same on-screen speed every way) · `px_stop {id,x,y,dir}` · `px_chat {id,text}` · `px_typing {id,on}` · `px_dir {id,dir}` · `px_motto {id,motto}` · `px_rot {i,rot}` · `px_fail {why}`
-Test: `npx tsx test/pixel.ts` against a local server.
+Chat history: `px_room.history` = the room's latest 100 messages `{id,name,text,t}`; `px_chat` carries `t`.
+Keep-alive: the server sends WebSocket ping frames every 10 s (a background tab answers them even when its timers are slowed).
+Tests: `npx tsx test/pixel.ts`, `npx tsx test/pixelping.ts` against a local server.

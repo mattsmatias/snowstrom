@@ -87,12 +87,12 @@ export interface PlayerView {
 }
 
 export type S2C =
-  | { h: 'px_room'; room: import('../rooms/pixel.js').PixelRoomDef; furni: import('../rooms/pixel.js').PixelFurni[]; me: number; users: import('../rooms/pixel.js').PixelUser[] }
+  | { h: 'px_room'; room: import('../rooms/pixel.js').PixelRoomDef; furni: import('../rooms/pixel.js').PixelFurni[]; me: number; users: import('../rooms/pixel.js').PixelUser[]; history: import('../rooms/pixel.js').PixelChat[] }
   | { h: 'px_join'; u: import('../rooms/pixel.js').PixelUser }
   | { h: 'px_left'; id: number }
   | { h: 'px_step'; id: number; x: number; y: number; nx: number; ny: number; dir: number }   // a step from x,y to nx,ny starts now
   | { h: 'px_stop'; id: number; x: number; y: number; dir: number }
-  | { h: 'px_chat'; id: number; text: string }
+  | { h: 'px_chat'; id: number; text: string; t: number }
   | { h: 'px_typing'; id: number; on: boolean }
   | { h: 'px_dir'; id: number; dir: number }
   | { h: 'px_motto'; id: number; motto: string }

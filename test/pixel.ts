@@ -58,6 +58,10 @@ const ca = await A.c.wait('px_chat'), cb = await B.c.wait('px_chat'); ok('chat t
 A.c.send({ h: 'px_chat', text: 'toinen' }); ok('too fast is refused', (await A.c.wait('px_fail')).why.includes('Slow'));
 await sleep(1300); A.c.send({ h: 'px_chat', text: '<script>alert(1)</script>' }); ok('code is refused', (await A.c.wait('px_fail')).why.includes('Code'));
 await sleep(1300); A.c.send({ h: 'px_chat', text: 'x'.repeat(101) }); ok('over 100 characters refused', (await A.c.wait('px_fail')).why.includes('100'));
+const C2 = await reg('Dora' + tag); C2.c.send({ h: 'px_enter' }); const rd = await C2.c.wait('px_room');
+ok('newcomer gets the chat history', Array.isArray(rd.history) && rd.history.some((m: any) => m.text === 'Moi kaikki :D' && m.name === 'Aatu' + tag && m.t > 0), JSON.stringify(rd.history));
+ok('refused messages are not in the history', !rd.history.some((m: any) => /toinen|script/.test(m.text)));
+C2.c.ws.close(); await A.c.wait('px_left');
 // motto, turning, furniture
 A.c.send({ h: 'px_motto', text: 'Pixeltown <3' }); const mo = await B.c.wait('px_motto'); ok('motto to others', mo.motto === 'Pixeltown 3' && mo.id === A.a.user.id, mo.motto);
 A.c.send({ h: 'px_dir', dir: 6 }); ok('turning to others', (await B.c.wait('px_dir')).dir === 6);

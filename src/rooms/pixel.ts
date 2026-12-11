@@ -12,11 +12,12 @@ const dirIndex = (dx: number, dy: number) => DIRS.findIndex(([x, y]) => x === Ma
 // the client's ISO.stepSeconds: the same on-screen speed in every direction (tile 64 x 32, 0.5 s per straight step)
 const PPS = Math.hypot(32, 16) / 0.5;
 const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) * 16) / PPS * 1000;
-const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000;
+const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTORY = 100;   // HISTORY: the room's latest messages, sent to who comes in
 const SKINS = ['neulepaita'];
 
 export interface PixelRoomDef { id: string; name: string; heightmap: string[]; doors: { id: string; wall: string }[]; spawn: { x: number; y: number; dir: number } }
 export interface PixelFurni { i: number; id: string; x: number; y: number; rot: number }
+export interface PixelChat { id: number; name: string; text: string; t: number }
 export interface PixelUser { id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number; nx?: number; ny?: number }
 interface Occ { s: Session; id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number;
   step: { x: number; y: number; end: number } | null; goal: { x: number; y: number } | null; typing: number }
@@ -28,6 +29,7 @@ export class PixelRoom {
   readonly tiles = new Set<string>();
   readonly furni: PixelFurni[];
   private timer: NodeJS.Timeout | null = null;
+  readonly history: PixelChat[] = [];
   /** saves the player's motto (account data), set by the server */
   saveMotto: (s: Session, motto: string) => void = () => {};
 
@@ -86,7 +88,7 @@ export class PixelRoom {
     const motto = typeof save.pxMotto === 'string' ? String(save.pxMotto).slice(0, MOTTO_MAX) : '';
     const o: Occ = { s, id: s.user.id, name: s.user.name, skin: SKINS[0], motto, x: sp.x, y: sp.y, dir: sp.dir, step: null, goal: null, typing: 0 };
     this.users.set(s, o); s.room = this;
-    s.send({ h: 'px_room', room: this.def, furni: this.furni, me: o.id, users: [...this.users.values()].map(u => this.view(u)) });
+    s.send({ h: 'px_room', room: this.def, furni: this.furni, me: o.id, users: [...this.users.values()].map(u => this.view(u)), history: this.history });
     this.send({ h: 'px_join', u: this.view(o) }, s);
     console.log(`[pixel] ${o.name} entered ${this.def.id} (${this.users.size})`);
   }
@@ -110,7 +112,8 @@ export class PixelRoom {
         const c = chatCheck(p.text, s.chat, now, CHAT_MAX);
         if (!c.ok) { if (c.why) s.send({ h: 'px_fail', why: c.why }); return; }
         o.typing = 0;
-        this.send({ h: 'px_chat', id: o.id, text: c.txt });
+        this.history.push({ id: o.id, name: o.name, text: c.txt, t: now }); if (this.history.length > HISTORY) this.history.shift();
+        this.send({ h: 'px_chat', id: o.id, text: c.txt, t: now });
         return;
       }
       case 'px_typing': {
