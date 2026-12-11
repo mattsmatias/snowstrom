@@ -14,6 +14,9 @@ const PPS = Math.hypot(32, 16) / 0.5;
 const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) * 16) / PPS * 1000;
 const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTORY = 100;   // HISTORY: the room's latest messages, sent to who comes in
 const SKINS = ['neulepaita'];
+// who may rotate furniture: these account names (Fly secret PX_ADMINS, comma list, default "maestro") and moderators/admins
+const PX_ADMINS = (process.env.PX_ADMINS ?? 'maestro').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+const canBuild = (s: Session) => !!s.user && (s.user.mod || PX_ADMINS.includes(s.user.name.toLowerCase()));
 
 export interface PixelRoomDef { id: string; name: string; heightmap: string[]; doors: { id: string; wall: string }[]; spawn: { x: number; y: number; dir: number } }
 export interface PixelFurni { i: number; id: string; x: number; y: number; rot: number }
@@ -127,8 +130,7 @@ export class PixelRoom {
         o.motto = m; this.saveMotto(s, m); this.send({ h: 'px_motto', id: o.id, motto: m }, s); return;
       }
       case 'px_rot': {
-        const f = this.furni[p.i]; if (!f) return;
-        // Habbo: you rotate furniture standing next to it? Here anyone in the room may, the same for everyone
+        const f = this.furni[p.i]; if (!f || !canBuild(s)) return;   // only the room's builders (Maestro, moderators)
         f.rot = (f.rot + 1) % 4; this.send({ h: 'px_rot', i: f.i, rot: f.rot }); return;
       }
     }

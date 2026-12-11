@@ -65,7 +65,13 @@ C2.c.ws.close(); await A.c.wait('px_left');
 // motto, turning, furniture
 A.c.send({ h: 'px_motto', text: 'Pixeltown <3' }); const mo = await B.c.wait('px_motto'); ok('motto to others', mo.motto === 'Pixeltown 3' && mo.id === A.a.user.id, mo.motto);
 A.c.send({ h: 'px_dir', dir: 6 }); ok('turning to others', (await B.c.wait('px_dir')).dir === 6);
-B.c.send({ h: 'px_rot', i: 0 }); const r1 = await A.c.wait('px_rot'), r2 = await B.c.wait('px_rot'); ok('statue rotation to everyone', r1.rot === 1 && r2.rot === 1);
+B.c.send({ h: 'px_rot', i: 0 }); await sleep(300); ok('a normal player cannot rotate the statue', !A.c.msgs.some(m => m.h === 'px_rot'));
+const M = await conn(); M.send({ h: 'acc_register', name: 'Maestro', email: 'maestro@t.fi', pass: '123456', char: 'ruska' });
+let ma = await M.wait('auth_fail', 1500).then(() => null).catch(() => 1);
+if (!ma) { M.send({ h: 'acc_login', email: 'maestro@t.fi', pass: '123456' }); }
+await M.wait('auth_ok'); M.send({ h: 'px_enter' }); await M.wait('px_room');
+M.send({ h: 'px_rot', i: 0 }); const r1 = await A.c.wait('px_rot'), r2 = await B.c.wait('px_rot'); ok('Maestro rotates the statue for everyone', r1.rot === 1 && r2.rot === 1);
+M.ws.close(); await A.c.wait('px_left');
 // someone new sees the current state
 const C3 = await reg('Cecil' + tag); C3.c.send({ h: 'px_enter' }); const rc = await C3.c.wait('px_room');
 const ua = rc.users.find((u: any) => u.id === A.a.user.id);
