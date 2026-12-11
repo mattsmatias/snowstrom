@@ -88,7 +88,7 @@ Protocol version: **1** (`hello.v`). A client on another version is asked to ref
 | | `update {inSec}` (new client version on the website) |
 
 ## Pikselihuone / Pixeltown (src/rooms/pixel.ts)
-Habbo-style isometric tile room ("Aula", 10x10, door at the left wall tile 0,4, cat statue at 9,0). Needs a logged-in account.
+Habbo-style isometric tile room ("Aula", 5x5, door at the left wall tile 0,2, cat statue at 4,0, max 25 players). Needs a logged-in account.
 The server owns the positions: the path is computed here with the client's own algorithm (src/movement.js) and every step goes to everyone.
 
 Client -> server: `px_enter` · `px_walk {x,y}` · `px_chat {text}` (max 100, same rules as the lobby chat) · `px_typing {on}` · `px_dir {dir 0-7}` · `px_motto {text}` (max 38, saved on the account as save.pxMotto) · `px_rot {i}` (furniture index)

@@ -12,7 +12,7 @@ const dirIndex = (dx: number, dy: number) => DIRS.findIndex(([x, y]) => x === Ma
 // the client's ISO.stepSeconds: the same on-screen speed in every direction (tile 64 x 32, 0.5 s per straight step)
 const PPS = Math.hypot(32, 16) / 0.5;
 const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) * 16) / PPS * 1000;
-const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 50, TYPING_MS = 30_000;
+const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000;
 const SKINS = ['neulepaita'];
 
 export interface PixelRoomDef { id: string; name: string; heightmap: string[]; doors: { id: string; wall: string }[]; spawn: { x: number; y: number; dir: number } }
@@ -169,9 +169,9 @@ export class PixelRoom {
 export function makeAula() {
   const def: PixelRoomDef = {
     id: 'aula', name: 'Aula',
-    heightmap: Array.from({ length: 10 }, () => '0'.repeat(10)),
-    doors: [{ id: 'd1', wall: 'L0,4' }],
-    spawn: { x: 0, y: 4, dir: 2 },
+    heightmap: Array.from({ length: 5 }, () => '0'.repeat(5)),
+    doors: [{ id: 'd1', wall: 'L0,2' }],
+    spawn: { x: 0, y: 2, dir: 2 },
   };
-  return new PixelRoom(def, [{ id: 'kissapatsas', x: 9, y: 0, rot: 0 }]);
+  return new PixelRoom(def, [{ id: 'kissapatsas', x: 4, y: 0, rot: 0 }]);
 }
