@@ -9,10 +9,10 @@ const CHAT_LINK = /(https?:\/\/|www\.|\b[\w-]+\.(com|net|org|fi|io|gg|xyz|ru|ly|
 export interface ChatState { last: number; prev: string; rep: number }
 
 /** ok -> the cleaned text to show; otherwise a key the client turns into its own toast */
-export function chatCheck(raw: unknown, st: ChatState, now: number): { ok: true; txt: string } | { ok: false; why?: string } {
+export function chatCheck(raw: unknown, st: ChatState, now: number, max = CHAT_MAX): { ok: true; txt: string } | { ok: false; why?: string } {
   let t = String(raw ?? '').normalize('NFKC').replace(CHAT_INVIS, '').replace(/\s+/g, ' ').trim().replace(/<3/g, '❤');
   if (!t) return { ok: false };
-  if (t.length > CHAT_MAX) return { ok: false, why: `Max ${CHAT_MAX} characters` };
+  if (t.length > max) return { ok: false, why: `Max ${max} characters` };
   if (CHAT_CODE.some(r => r.test(t))) return { ok: false, why: 'Code is not allowed in chat' };
   if (CHAT_LINK.test(t)) return { ok: false, why: 'Links are not allowed in chat' };
   t = t.replace(/(.)\1{5,}/gu, '$1$1$1$1$1');

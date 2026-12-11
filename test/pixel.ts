@@ -1,0 +1,75 @@
+// Pikselihuone (src/rooms/pixel.ts) against a local server: two players see each other, walk, chat, typing, motto, furniture.
+// npx tsx test/pixel.ts [ws://localhost:8090/ws]
+import WebSocket from 'ws';
+const URL = process.argv[2] ?? 'ws://localhost:8090/ws';
+type C = { ws: WebSocket; msgs: any[]; wait: (h: string, ms?: number, f?: (m: any) => boolean) => Promise<any>; send: (o: any) => void };
+function conn(): Promise<C> {
+  return new Promise(res => {
+    const ws = new WebSocket(URL), msgs: any[] = [], waiters: { h: string; f?: (m: any) => boolean; r: (m: any) => void }[] = [];
+    ws.on('message', d => { const m = JSON.parse(d.toString()); msgs.push(m); for (const w of waiters.splice(0)) if (w.h === m.h && !m._used && (!w.f || w.f(m))) w.r(m); else waiters.push(w); });
+    const c: C = { ws, msgs, send: o => ws.send(JSON.stringify(o)),
+      wait: (h, ms = 5000, f) => new Promise((r, j) => { const x = msgs.find(m => m.h === h && !m._used && (!f || f(m))); if (x) { x._used = 1; return r(x); }
+        const t = setTimeout(() => j(new Error('timeout ' + h)), ms); waiters.push({ h, f, r: m => { clearTimeout(t); m._used = 1; r(m); } }); }) };
+    ws.on('open', async () => { c.send({ h: 'hello', v: 1 }); await c.wait('welcome'); res(c); });
+  });
+}
+let fails = 0;
+const ok = (name: string, cond: boolean, extra = '') => { if (!cond) fails++; console.log((cond ? 'OK   ' : 'FAIL ') + name + (extra ? '  ' + extra : '')); };
+const clear = (...cs: C[]) => cs.forEach(c => c.msgs.forEach(m => m._used = 1));
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const tag = Date.now().toString(36).slice(-5);
+async function reg(n: string) { const c = await conn(); c.send({ h: 'acc_register', name: n, email: n.toLowerCase() + '@t.fi', pass: '123456', char: 'ruska' }); const a = await c.wait('auth_ok'); return { c, a }; }
+
+const A = await reg('Aatu' + tag), B = await reg('Bea' + tag);
+A.c.send({ h: 'px_walk', x: 1, y: 1 }); await sleep(150); ok('no room before entering: walk ignored', !A.c.msgs.some(m => m.h.startsWith('px_')));
+A.c.send({ h: 'px_enter' }); const ra = await A.c.wait('px_room');
+ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 10 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
+ok('cat statue in the room', ra.furni.length === 1 && ra.furni[0].id === 'kissapatsas' && ra.furni[0].x === 9 && ra.furni[0].y === 0);
+ok('I am at the door', ra.users.length === 1 && ra.users[0].x === 0 && ra.users[0].y === 4 && ra.users[0].name === 'Aatu' + tag);
+B.c.send({ h: 'px_enter' }); const rb = await B.c.wait('px_room');
+ok('second player sees the first', rb.users.length === 2 && rb.users.some((u: any) => u.id === A.a.user.id));
+const j = await A.c.wait('px_join'); ok('first player sees the second come in', j.u.id === B.a.user.id && j.u.name === 'Bea' + tag);
+
+// walking: the same steps to both, at Habbo speed
+const t0 = Date.now(); A.c.send({ h: 'px_walk', x: 3, y: 4 });
+const s1a = await A.c.wait('px_step'), s1b = await B.c.wait('px_step');
+ok('step to both players', s1a.id === A.a.user.id && s1b.nx === 1 && s1b.ny === 4 && s1b.x === 0 && s1b.dir === 2, JSON.stringify(s1b));
+await B.c.wait('px_step', 2000, m => m.nx === 2); const s3 = await B.c.wait('px_step', 2000, m => m.nx === 3);
+const stop = await B.c.wait('px_stop', 2000); const took = Date.now() - t0;
+ok('three straight steps, then stop at 3,4', s3.nx === 3 && stop.x === 3 && stop.y === 4, JSON.stringify(stop));
+ok('0.5 s per straight step', took >= 1450 && took < 1800, took + ' ms');
+// the statue blocks: a path round it, never onto it
+clear(A.c, B.c); A.c.send({ h: 'px_walk', x: 9, y: 0 }); const blocked = await A.c.wait('px_stop', 2000);
+ok('statue tile: no walking there', blocked.x === 3 && blocked.y === 4 && !A.c.msgs.some(m => m.h === 'px_step' && !m._used));
+// other player in the way: walk round
+clear(A.c, B.c); B.c.send({ h: 'px_walk', x: 5, y: 4 });
+const bSteps: any[] = []; for (;;) { const m = await A.c.wait('px_step', 4000, x => x.id === B.a.user.id).catch(() => null); if (!m) break; bSteps.push(m); if (m.nx === 5 && m.ny === 4) break; }
+ok('walks round the other player', bSteps.length > 0 && !bSteps.some(m => m.nx === 3 && m.ny === 4) && bSteps.at(-1)?.nx === 5, bSteps.map(m => m.nx + ',' + m.ny).join(' '));
+await A.c.wait('px_stop', 3000, m => m.id === B.a.user.id);
+// new goal mid-walk: the step finishes, then the new route
+clear(A.c, B.c); A.c.send({ h: 'px_walk', x: 3, y: 8 }); await A.c.wait('px_step', 1000, m => m.id === A.a.user.id); A.c.send({ h: 'px_walk', x: 0, y: 4 });
+const st2 = await B.c.wait('px_stop', 6000, m => m.id === A.a.user.id); ok('new goal mid-walk', st2.x === 0 && st2.y === 4, JSON.stringify(st2));
+
+// chat
+A.c.send({ h: 'px_typing', on: true }); const ty = await B.c.wait('px_typing'); ok('typing bubble to the other', ty.id === A.a.user.id && ty.on === true);
+ok('typing not echoed to myself', !A.c.msgs.some(m => m.h === 'px_typing'));
+A.c.send({ h: 'px_chat', text: 'Moi kaikki :D' });
+const ca = await A.c.wait('px_chat'), cb = await B.c.wait('px_chat'); ok('chat to everyone', ca.text === 'Moi kaikki :D' && cb.id === A.a.user.id && cb.text === 'Moi kaikki :D');
+A.c.send({ h: 'px_chat', text: 'toinen' }); ok('too fast is refused', (await A.c.wait('px_fail')).why.includes('Slow'));
+await sleep(1300); A.c.send({ h: 'px_chat', text: '<script>alert(1)</script>' }); ok('code is refused', (await A.c.wait('px_fail')).why.includes('Code'));
+await sleep(1300); A.c.send({ h: 'px_chat', text: 'x'.repeat(101) }); ok('over 100 characters refused', (await A.c.wait('px_fail')).why.includes('100'));
+// motto, turning, furniture
+A.c.send({ h: 'px_motto', text: 'Pixeltown <3' }); const mo = await B.c.wait('px_motto'); ok('motto to others', mo.motto === 'Pixeltown 3' && mo.id === A.a.user.id, mo.motto);
+A.c.send({ h: 'px_dir', dir: 6 }); ok('turning to others', (await B.c.wait('px_dir')).dir === 6);
+B.c.send({ h: 'px_rot', i: 0 }); const r1 = await A.c.wait('px_rot'), r2 = await B.c.wait('px_rot'); ok('statue rotation to everyone', r1.rot === 1 && r2.rot === 1);
+// someone new sees the current state
+const C3 = await reg('Cecil' + tag); C3.c.send({ h: 'px_enter' }); const rc = await C3.c.wait('px_room');
+const ua = rc.users.find((u: any) => u.id === A.a.user.id);
+ok('newcomer sees positions, motto and rotated statue', rc.users.length === 3 && ua.motto === 'Pixeltown 3' && ua.dir === 6 && rc.furni[0].rot === 1);
+// leaving
+B.c.ws.close(); const lf = await A.c.wait('px_left'); ok('closing the game leaves the room', lf.id === B.a.user.id);
+// motto saved with the account: log in again
+A.c.ws.close(); await sleep(3500);
+const A2 = await conn(); A2.send({ h: 'acc_login', email: ('aatu' + tag) + '@t.fi', pass: '123456' }); await A2.wait('auth_ok');
+A2.send({ h: 'px_enter' }); const ra2 = await A2.wait('px_room'); ok('motto kept on the account', ra2.users.find((u: any) => u.id === A.a.user.id)?.motto === 'Pixeltown 3');
+console.log(fails ? `pixel: ${fails} FAIL` : 'pixel: all ok'); process.exit(fails ? 1 : 0);

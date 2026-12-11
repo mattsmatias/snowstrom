@@ -20,7 +20,7 @@ const HEROES: Record<string, { cost: number; ltd?: boolean }> = { river: { cost:
 const LTD_END = Date.UTC(2027, 1, 1);
 const EFFECTS: Record<string, number> = { hiutale: 15, tahti: 25, pyorre: 35, revontuli: 50 };
 const POUCHES: Record<string, { n: number; cost: number }> = { one: { n: 1, cost: 3 }, three: { n: 3, cost: 7 } };
-export const SAVE_PROTECTED = ['crowns', 'unlocked', 'fx', 'fxOn', 'ballBoost', 'wins', 'matches', 'score', 'best', 'mod', 'char', 'skin', 'lastAwarded', 'gift20', 'gift50', 'tour', 'tourWins', 'srv'];
+export const SAVE_PROTECTED = ['crowns', 'unlocked', 'fx', 'fxOn', 'ballBoost', 'wins', 'matches', 'score', 'best', 'mod', 'char', 'skin', 'lastAwarded', 'gift20', 'gift50', 'tour', 'tourWins', 'srv', 'pxMotto'];
 
 export function heroOwned(p: Profile, ch: string) { return STARTERS.includes(ch) || p.unlocked.includes('hero:' + ch); }
 /** Monday-based week, like the client's weekKey() */

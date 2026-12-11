@@ -86,3 +86,11 @@ Protocol version: **1** (`hello.v`). A client on another version is asked to ref
 | `cmd {c:'restart', sec}` | `restart_soon {inSec, by}` → `restart` |
 | `cmd {c:'maint_on'|'maint_off'}` | `kicked {why:'maint'}` to players; logins refused with `auth_fail maintenance` |
 | | `update {inSec}` (new client version on the website) |
+
+## Pikselihuone / Pixeltown (src/rooms/pixel.ts)
+Habbo-style isometric tile room ("Aula", 10x10, door at the left wall tile 0,4, cat statue at 9,0). Needs a logged-in account.
+The server owns the positions: the path is computed here with the client's own algorithm (src/movement.js) and every step goes to everyone.
+
+Client -> server: `px_enter` · `px_walk {x,y}` · `px_chat {text}` (max 100, same rules as the lobby chat) · `px_typing {on}` · `px_dir {dir 0-7}` · `px_motto {text}` (max 38, saved on the account as save.pxMotto) · `px_rot {i}` (furniture index)
+Server -> client: `px_room {room, furni, me, users}` · `px_join {u}` · `px_left {id}` · `px_step {id,x,y,nx,ny,dir}` (a step starts now; 0.5 s straight, same on-screen speed every way) · `px_stop {id,x,y,dir}` · `px_chat {id,text}` · `px_typing {id,on}` · `px_dir {id,dir}` · `px_motto {id,motto}` · `px_rot {i,rot}` · `px_fail {why}`
+Test: `npx tsx test/pixel.ts` against a local server.

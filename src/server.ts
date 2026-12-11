@@ -17,11 +17,12 @@ import { payWeek, startWeekly, weekTestReset, lastWeekKey } from './game/weekly.
 import { srvInit } from './game/srvstats.js';
 import { Matchmaker } from './rooms/matches.js';
 import { loadArena } from './game/battle.js';
+import { makeAula } from './rooms/pixel.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-07.17';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-11.1';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,8 @@ loadArena('arena3', join(here, '..', 'data', 'arena3.json'));
 loadArena('arena5', join(here, '..', 'data', 'arena5.json'));
 const mm = new Matchmaker(s => lobby.enter(s), (s, door) => lobby.leave(s, door));
 lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
+const aula = makeAula();   // Pikselihuone (Pixeltown): the public room
+aula.saveMotto = (s, m) => { if (s.prof) { s.prof.save = { ...s.prof.save, pxMotto: m }; saveSoon(s); } };
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties; mm.sessionOf = uid => online.get(uid);
@@ -51,7 +54,7 @@ const http = createServer((req, res) => {
     for (const part of (q.get('set') ?? '').split(',').filter(Boolean)) { const [id, sc] = part.split(':').map(Number); memoryStore.setWeek(id, lastWeekKey(), sc); }
     weekTestReset(); void payWeek().then(() => { res.writeHead(200); res.end('ok'); }); return;
   }
-  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, matches: mm.matches })); return; }
+  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, pixel: aula.count, matches: mm.matches })); return; }
   res.writeHead(404); res.end();
 });
 
@@ -100,6 +103,7 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'p_get') { parties.refresh(s); return; }
     if (pk.h === 't_get' || pk.h === 't_new') { if (!s.prof) return; s.send({ h: 't_state', t: Tour.view(pk.h === 't_new' ? Tour.renew(s) : Tour.get(s)) }); return; }
     if (pk.h === 't_play') { if (!s.prof) return; mm.startTour(s); return; }
+    if (pk.h === 'px_enter') { if (s.room) s.room.leave(s); aula.enter(s); return; }
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });
