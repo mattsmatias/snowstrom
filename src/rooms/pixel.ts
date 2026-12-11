@@ -89,7 +89,11 @@ export class PixelRoom {
     if (this.users.size >= MAX_USERS) { s.send({ h: 'px_fail', why: 'full' }); return; }
     const sp = this.def.spawn, save = (s.prof?.save ?? {}) as Record<string, unknown>;
     const motto = typeof save.pxMotto === 'string' ? String(save.pxMotto).slice(0, MOTTO_MAX) : '';
-    const o: Occ = { s, id: s.user.id, name: s.user.name, skin: SKINS[0], motto, x: sp.x, y: sp.y, dir: sp.dir, step: null, goal: null, typing: 0 };
+    // sama pelaaja toisella (vanhalla, puolikuolleella) yhteydellä: uusi korvaa vanhan hiljaa (px_join korvaa hahmon muilla),
+    // ettei vanhan myöhempi poistuminen poista uutta hahmoa muiden näkymästä
+    for (const [os, oo] of this.users) if (os !== s && oo.id === s.user.id) { this.users.delete(os); if (os.room === this) os.room = null; }
+    const old = this.users.get(s);
+    const o: Occ = old ?? { s, id: s.user.id, name: s.user.name, skin: SKINS[0], motto, x: sp.x, y: sp.y, dir: sp.dir, step: null, goal: null, typing: 0 };
     this.users.set(s, o); s.room = this;
     s.send({ h: 'px_room', room: this.def, furni: this.furni, me: o.id, users: [...this.users.values()].map(u => this.view(u)), history: this.history });
     this.send({ h: 'px_join', u: this.view(o) }, s);
@@ -98,8 +102,10 @@ export class PixelRoom {
   leave(s: Session) {
     const o = this.users.get(s); if (!o) return;
     this.users.delete(s); if (s.room === this) s.room = null;
-    this.send({ h: 'px_left', id: o.id });
+    if (![...this.users.values()].some(u => u.id === o.id)) this.send({ h: 'px_left', id: o.id });   // vain jos pelaaja ei ole huoneessa toisella yhteydellä
   }
+  /** who is in the room now: the client checks its own view against this (lost packets heal without a reload) */
+  sync(s: Session) { s.send({ h: 'px_users', users: [...this.users.values()].map(u => this.view(u)), furni: this.furni.map(f => ({ i: f.i, rot: f.rot })) }); }
 
   handle(s: Session, p: C2S) {
     const o = this.users.get(s); if (!o) return;

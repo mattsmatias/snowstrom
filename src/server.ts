@@ -22,7 +22,7 @@ import { makeAula } from './rooms/pixel.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-11.4';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-11.5';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +53,12 @@ const http = createServer((req, res) => {
     const q = new URL(req.url, 'http://x').searchParams;
     for (const part of (q.get('set') ?? '').split(',').filter(Boolean)) { const [id, sc] = part.split(':').map(Number); memoryStore.setWeek(id, lastWeekKey(), sc); }
     weekTestReset(); void payWeek().then(() => { res.writeHead(200); res.end('ok'); }); return;
+  }
+  if (process.env.TEST_HOOKS && req.url === '/test/dropall') {   // local tests only: every connection drops at once (network loss / server restart)
+    for (const s of sessions) s.ws.terminate(); res.writeHead(200); res.end('ok'); return;
+  }
+  if (process.env.TEST_HOOKS && req.url === '/test/ghost') {   // local tests only: connections stop answering (half-dead sockets) — the server must not keep ghosts
+    for (const s of sessions) { s.lastSeen = 0; } res.writeHead(200); res.end('ok'); return;
   }
   if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, pixel: aula.count, matches: mm.matches })); return; }
   res.writeHead(404); res.end();
@@ -103,7 +109,8 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'p_get') { parties.refresh(s); return; }
     if (pk.h === 't_get' || pk.h === 't_new') { if (!s.prof) return; s.send({ h: 't_state', t: Tour.view(pk.h === 't_new' ? Tour.renew(s) : Tour.get(s)) }); return; }
     if (pk.h === 't_play') { if (!s.prof) return; mm.startTour(s); return; }
-    if (pk.h === 'px_enter') { if (s.room) s.room.leave(s); aula.enter(s); return; }
+    if (pk.h === 'px_enter') { if (s.room && s.room !== (aula as unknown)) s.room.leave(s); aula.enter(s); return; }
+    if (pk.h === 'px_sync') { if (s.room === (aula as unknown)) aula.sync(s); else { if (s.room) s.room.leave(s); aula.enter(s); } return; }   // ei huoneessa (pudonnut): takaisin sisään
     if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
     s.room?.handle(s, pk);
   });

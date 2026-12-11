@@ -8,6 +8,7 @@ export const PROTOCOL = 1;
 export type C2S =
   // Pikselihuone (Pixeltown, src/rooms/pixel.ts): Habbo-style tile room
   | { h: 'px_enter' }
+  | { h: 'px_sync' }
   | { h: 'px_walk'; x: number; y: number }
   | { h: 'px_chat'; text: string }
   | { h: 'px_typing'; on: boolean }
@@ -98,6 +99,7 @@ export type S2C =
   | { h: 'px_motto'; id: number; motto: string }
   | { h: 'px_rot'; i: number; rot: number }
   | { h: 'px_fail'; why: string }
+  | { h: 'px_users'; users: import('../rooms/pixel.js').PixelUser[]; furni: { i: number; rot: number }[] }
   | { h: 'welcome'; v: number; server: string; ver?: string }   // ver: server version (a new one after a reconnect = the server was updated)
   | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean }; prof?: unknown; save?: unknown; token?: string }
   | { h: 'prof'; p: unknown }                     // the server's values of my crowns, heroes, effects, wins, …

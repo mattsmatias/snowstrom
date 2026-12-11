@@ -136,6 +136,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'look': return str(o.char, 20) && str(o.skin, 24) ? { h: 'look', char: o.char, skin: o.skin } : null;
     case 'cmd': return ['restart', 'maint_on', 'maint_off', 'rank'].includes(o.c) && (o.sec === undefined || num(o.sec, 5, 600)) && (o.who === undefined || str(o.who, 20)) && (o.rank === undefined || [1, 2].includes(o.rank)) ? { h: 'cmd', c: o.c, sec: o.sec, who: o.who, rank: o.rank } : null;
     case 'px_enter': return { h: 'px_enter' };
+    case 'px_sync': return { h: 'px_sync' };
     case 'px_walk': return Number.isInteger(o.x) && Number.isInteger(o.y) && num(o.x, 0, 200) && num(o.y, 0, 200) ? { h: 'px_walk', x: o.x, y: o.y } : null;
     case 'px_chat': return str(o.text, 300) ? { h: 'px_chat', text: o.text } : null;
     case 'px_typing': return typeof o.on === 'boolean' ? { h: 'px_typing', on: o.on } : null;
