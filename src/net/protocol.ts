@@ -101,8 +101,8 @@ export type S2C =
   | { h: 'px_fail'; why: string }
   | { h: 'px_users'; users: import('../rooms/pixel.js').PixelUser[]; furni: { i: number; rot: number }[] }
   | { h: 'welcome'; v: number; server: string; ver?: string }   // ver: server version (a new one after a reconnect = the server was updated)
-  | { h: 'auth_ok'; user: { id: number; name: string; char: string; skin: string; crowns: number; mod: boolean }; prof?: unknown; save?: unknown; token?: string }
-  | { h: 'prof'; p: unknown }                     // the server's values of my crowns, heroes, effects, wins, …
+  | { h: 'auth_ok'; user: { id: number; name: string; mod: boolean }; prof?: unknown; save?: unknown; token?: string }
+  | { h: 'prof'; p: unknown }                     // my account as the server has it (name, role)
   | { h: 'top'; kind: string; rows: { name: string; char: string; score: number; wins: number; matches: number }[] }
   | { h: 'auth_fail'; why: string }
   | { h: 'room'; room: 'lobby'; you: number; players: PlayerView[]; layout: Layout; rs: RoomState }  // full room state on enter
@@ -123,7 +123,7 @@ export type S2C =
   | { h: 'p_inv'; from: { id: number; name: string; ch: string; skin: string }; mode: string }   // someone invites me
   | { h: 'p_ans'; who: number; name?: string; yes: boolean; why?: string }   // answer to my invite
   | { h: 'f_list'; list: unknown[] }
-  | { h: 'f_req'; from: { id: number; name: string; char: string; skin: string } }   // someone wants to be my friend
+  | { h: 'f_req'; from: { id: number; name: string } }   // someone wants to be my friend
   | { h: 'f_new'; id: number; name: string }   // a friend request was accepted
   | { h: 'f_on'; id: number; on: boolean }     // a friend came online / went offline
   | { h: 'dm'; m: unknown; name: string }      // a private message (mine echoed back, or a friend's)

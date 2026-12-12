@@ -7,7 +7,7 @@ import { WebSocketServer } from 'ws';
 import { Session, parsePacket, PROTOCOL, type User } from './net/session.js';
 import type { C2S } from './net/protocol.js';
 import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
-import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, clientProfile } from './game/accounts.js';
+import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, clientProfile } from './game/accounts.js';
 import { banFor, banMinutes, bans, muted } from './game/mod.js';
 import { Social } from './rooms/social.js';
 import { makeAula } from './rooms/pixel.js';
@@ -175,7 +175,7 @@ async function authPacket(s: Session, pk: C2S) {
       if (pk.pass.length < 6) { s.send({ h: 'auth_fail', why: 'short_pass' }); return; }
       if (await store.byEmail(email)) { s.send({ h: 'auth_fail', why: 'email_taken' }); return; }
       if (await store.nameTaken(name)) { s.send({ h: 'auth_fail', why: 'name_taken' }); return; }
-      row = await store.create({ name, email, passHash: await hashPass(pk.pass), char: STARTERS.includes(pk.char) ? pk.char : 'ruska' });
+      row = await store.create({ name, email, passHash: await hashPass(pk.pass) });
       console.log(`[acc] new player ${row.id} ${name}`);
     } else if (pk.h === 'acc_login') {
       if (tooMany(s.ip)) { s.send({ h: 'auth_fail', why: 'slow_down' }); return; }
@@ -189,7 +189,7 @@ async function authPacket(s: Session, pk: C2S) {
     } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
       // local tests: a throwaway account in the memory store
       const n = (pk.name ?? '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 14) || 'Test' + Math.floor(Math.random() * 1e4);
-      row = (await store.byEmail(n.toLowerCase() + '@test.local')) ?? await store.create({ name: (await store.nameTaken(n)) ? n + Math.floor(Math.random() * 99) : n, email: n.toLowerCase() + '@test.local', passHash: 'x', char: 'ruska' });
+      row = (await store.byEmail(n.toLowerCase() + '@test.local')) ?? await store.create({ name: (await store.nameTaken(n)) ? n + Math.floor(Math.random() * 99) : n, email: n.toLowerCase() + '@test.local', passHash: 'x' });
       if (MOD_KEY.length >= 12 && pk.modKey === MOD_KEY) memoryStore?.setMod(row.id);
       row = await store.byId(row.id);
     } else { s.send({ h: 'auth_fail', why: 'login_needed' }); return; }
@@ -202,13 +202,13 @@ async function authPacket(s: Session, pk: C2S) {
   const old = online.get(row.id); if (old && old !== s) { old.room?.leave(old); old.close('Logged in somewhere else'); }
   const prof = profileOf(row);
   s.prof = prof; s.token = token;
-  s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false, rank: row.rank };
+  s.user = { id: row.id, name: row.name, mod: row.mod, guest: false, rank: row.rank };
   online.set(row.id, s); void store.seen(row.id).catch(() => {});
-  s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
+  s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
   void social.loggedIn(s);
   if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
 }
-/** the server's values after a change: crowns, heroes, effects, … */
+/** the client's account after a change (role) */
 export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = r.mod; s.user.rank = r.rank; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
 const saveTimers = new WeakMap<Session, NodeJS.Timeout>();
 function saveSoon(s: Session) { if (saveTimers.has(s)) return; saveTimers.set(s, setTimeout(() => { saveTimers.delete(s); if (s.user && s.prof) void store.setSave(s.user.id, s.prof.save).catch(e => console.warn('[save]', e.message)); }, 3000)); }

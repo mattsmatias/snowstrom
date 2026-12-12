@@ -38,7 +38,7 @@ export class Social {
         if (t.id === me) return;
         const r = await store.friendAsk(me, t.id);
         if (r === 'exists') { s.send({ h: 'notice', key: 'f_exists' }); return; }
-        if (r === 'sent') { s.send({ h: 'notice', key: 'f_sent' }); this.online.get(t.id)?.send({ h: 'f_req', from: { id: me, name, char: s.user!.char, skin: s.user!.skin } }); }
+        if (r === 'sent') { s.send({ h: 'notice', key: 'f_sent' }); this.online.get(t.id)?.send({ h: 'f_req', from: { id: me, name } }); }
         this.refresh(me); this.refresh(t.id);
         if (r === 'accepted') { s.send({ h: 'notice', key: 'f_now_friends' }); this.online.get(t.id)?.send({ h: 'f_new', id: me, name }); }
         return;
@@ -69,12 +69,9 @@ export class Social {
         this.online.get(to)?.send({ h: 'dm', m, name });
         return;
       }
-      case 'pub': {   // someone's public profile card: real numbers and badges
+      case 'pub': {   // someone's public profile card: name and role
         const r = await store.byName(String(pk.name)); if (!r) return;
-        const b = (r.save?.bdg ?? {}) as { earned?: Record<string, unknown>; sel?: string };
-        const wk = (await import('../game/accounts.js')).weekKey();
-        s.send({ h: 'pub', p: { name: r.name, char: r.char, skin: r.skins[r.char] ?? 'perus', matches: r.matches, wins: Object.values(r.wins).reduce((a, x) => a + Number(x || 0), 0), best: r.best,
-          week: r.weekKey === wk ? r.scoreWeek : 0, all: r.scoreAll, earned: Object.keys(b.earned ?? {}).slice(0, 80), fav: typeof b.sel === 'string' ? b.sel : null, mod: r.mod, rank: r.rank } });
+        s.send({ h: 'pub', p: { name: r.name, mod: r.mod, rank: r.rank } });
         return;
       }
       case 'report': {
