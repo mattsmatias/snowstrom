@@ -44,7 +44,8 @@ export class Market {
     const names = new Map<number, string>();
     for (const id of new Set(lists.map(l => l.seller))) names.set(id, (await store.byId(id))?.name ?? '?');
     const values = await this.brief(it, lists.map(l => l.def));
-    s.send({ h: 'mk_list', values, list: lists.map(l => ({ id: l.id, item: l.item, serial: l.serial, price: l.price, seller: names.get(l.seller), mine: l.seller === s.user!.id, ...this.card(defs.get(l.def), l.def) })) } as any);
+    const circ = new Map((await it.stats().catch(() => [])).map(x => [x.def, x.circulating] as [string, number]));   // kierrossa olevat kappaleet
+    s.send({ h: 'mk_list', values, list: lists.map(l => ({ id: l.id, item: l.item, serial: l.serial, price: l.price, seller: names.get(l.seller), mine: l.seller === s.user!.id, circ: circ.get(l.def) ?? null, ...this.card(defs.get(l.def), l.def) })) } as any);
   }
 
   async admin(s: Session) {
