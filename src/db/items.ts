@@ -87,7 +87,7 @@ const statFrom = (r: any): ItemStats => ({ def: r.def_id, name: r.name, rarity: 
   unissued: n(r.unissued), circulating: Number(r.circulating), removed: Number(r.removed), owners: Number(r.owners), onSale: Number(r.on_sale), inRooms: Number(r.in_rooms), topHolder: Number(r.top_holder) });
 const auditFrom = (r: any): AuditRow => ({ id: Number(r.id), at: iso(r.at)!, actorId: n(r.actor_id), actorName: r.actor_name, action: r.action, reason: r.reason, def: r.def_id, copy: n(r.instance_id), player: n(r.player_id), old: r.old, new: r.new, ref: r.ref });
 export class PgItems implements ItemStore {
-  constructor(private pool: pg.Pool) {}
+  constructor(readonly pool: pg.Pool) {}
   private async q(sql: string, args: unknown[]) { try { return (await this.pool.query(sql, args)).rows as any[]; } catch (e: any) { throw new Error(errCode(String(e.message))); } }
   private async one(sql: string, args: unknown[]) { return (await this.q(sql, args))[0]?.r; }
   async grant(a: Actor, reason: string, player: number, perm: Perm) { return await this.one('select pixel.staff_grant($1, $2, $3, $4) r', [a.id, reason, player, perm]) as boolean; }
@@ -246,3 +246,27 @@ const PIXEL_DB = process.env.PIXEL_DATABASE_URL;
 export const items: ItemStore = PIXEL_DB
   ? new PgItems(new pg.Pool({ ...securePgConfig(PIXEL_DB, process.env.PIXEL_DATABASE_CA, { allowPlainLoopback: process.env.PIXEL_DB_LOCAL_PLAIN === '1' }), max: 10 }))
   : new MemoryItems(async id => { const p = await store.byId(id); return p ? { name: p.name } : null; });
+
+/** Connection check for /health: says only whether the registry is reachable, never a secret.
+ *  'off' = no PIXEL_DATABASE_URL (in-memory registry); 'ok' = logged in as pixel_server over verified TLS and schema
+ *  pixel is readable; otherwise 'error:<short code>'. */
+export async function registryCheck(): Promise<string> {
+  if (!(items instanceof PgItems)) return 'off';
+  try {
+    const r = await items.pool.query(`select current_user as u, (select ssl from pg_stat_ssl where pid = pg_backend_pid()) as tls,
+      (select count(*) from pixel.item_definitions)::int as defs`);
+    const row = r.rows[0];
+    if (row.u !== 'pixel_server') return 'error:wrong_user';
+    if (row.tls !== true && process.env.PIXEL_DB_LOCAL_PLAIN !== '1') return 'error:no_tls';
+    return 'ok';
+  } catch (e: any) { return 'error:' + registryErr(String(e?.code ?? ''), String(e?.message ?? '')); }
+}
+function registryErr(code: string, msg: string) {
+  if (code === '28P01' || /password authentication/i.test(msg)) return 'password';
+  if (code === '28000' || /tenant or user not found|no pg_hba/i.test(msg)) return 'user';
+  if (/certificate|self.signed|SSL|TLS|hostname/i.test(msg)) return 'tls';
+  if (code === '42501') return 'permission';
+  if (code === '3F000' || code === '42P01') return 'schema';
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|timeout/i.test(msg)) return 'connect';
+  return 'other';
+}
