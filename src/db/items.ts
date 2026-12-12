@@ -274,3 +274,14 @@ function registryErr(code: string, msg: string) {
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|timeout/i.test(msg)) return 'connect';
   return 'other';
 }
+
+/** Shape of PIXEL_DATABASE_URL for /health, without any secret: is the user name "pixel_server.<ref>", how long is the
+ *  password and does it use only letters and digits, is it the session pooler on port 5432. Never the values themselves. */
+export function registryUrlShape(): Record<string, unknown> | null {
+  const raw = process.env.PIXEL_DATABASE_URL; if (!raw) return null;
+  let u: URL; try { u = new URL(raw.trim()); } catch { return { parse: false }; }
+  const user = decodeURIComponent(u.username), pw = decodeURIComponent(u.password);
+  return { user: /^pixel_server\.[a-z0-9]{10,}$/.test(user) ? 'pixel_server.<ref>' : user === 'pixel_server' ? 'pixel_server (ref missing)' : 'other',
+    pwLen: pw.length, pwPlain: /^[A-Za-z0-9]+$/.test(pw), pwBrackets: /[\[\]<>]/.test(pw), spaces: raw !== raw.trim() || /\s/.test(raw),
+    pooler: /pooler\.supabase\.com$/.test(u.hostname), port: u.port || '5432', db: u.pathname };
+}
