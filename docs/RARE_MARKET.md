@@ -171,3 +171,14 @@ Production means the "snowstrom" project (now Pixeltown's), after 007 has been r
 - Not a game bug: a test design issue. Fix idea (needs approval, does not change game mechanics): a test-only server
   hook that decides the tournament match result, or a test that accepts both outcomes and checks the crown and the
   bracket for the actual result.
+
+## Playable (2026-12-14, branch rare-market-play)
+
+- `supabase/migrations/010_coins_market.sql`: coins (start 100 once per account), market (list, cancel, buy; 5 % fee
+  leaves the economy), settings in `pixel.economy_settings` (`market_on` 0/1 closes the market), append-only coin ledger.
+  An admin removal also closes the item's open listing.
+- `src/rooms/market.ts`: packets `mk_me`, `mk_list`, `mk_sell`, `mk_unsell`, `mk_buy`, `mk_gift` and the admin tool
+  `adm_get`, `adm_grant`, `adm_define`, `adm_release`, `adm_issue`, `adm_items`, `adm_remove` (reason required).
+- Client (pixeltown `src/market.js`): coin button under the room counter, window with Mine / Market / Admin.
+- Not yet: placing owned items in rooms (the registry supports it; no room UI yet).
+- Tests: `test/pg/market.ts` (PG17, 43), `test/market.ts` (server, 31), pixeltown `tests/market_test.py` (browser, 17).
