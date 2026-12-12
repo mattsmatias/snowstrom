@@ -9,6 +9,9 @@ export type C2S =
   // Pikselihuone (Pixeltown, src/rooms/pixel.ts): Habbo-style tile room
   | { h: 'mk_me' | 'mk_list' | 'mk_hist' | 'mk_item' | 'mk_reprice' | 'adm_get' | 'mk_sell' | 'mk_unsell' | 'mk_buy' | 'mk_gift' | 'adm_grant' | 'adm_define' | 'adm_release' | 'adm_issue' | 'adm_remove' | 'adm_items' | 'adm_flag' | 'mk_test_clock';
       item?: number; price?: number; ref?: string; listing?: number; to?: string; name?: string; perm?: string; reason?: string; id?: string; rarity?: string; max?: number; def?: string; off?: boolean; kind?: string }   // Rare Market (src/rooms/market.ts)
+  | { h: 'bug_report'; kind: string; msg: string; detail?: string; page?: string; client?: string; room?: string }
+  | { h: 'bug_list'; open: boolean }
+  | { h: 'bug_mark'; id: number; status: string; open: boolean }
   | { h: 'px_enter' }
   | { h: 'px_sync' }
   | { h: 'px_walk'; x: number; y: number }

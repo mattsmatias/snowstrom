@@ -5,6 +5,7 @@
 import type { Session } from '../net/session.js';
 import { store } from '../db/store.js';
 import type { ItemStore, ItemDef, Perm, Actor } from '../db/items.js';
+import { Bugs } from './bugs.js';
 
 type Mod = typeof import('../db/items.js');
 let mod: Promise<Mod> | null = null;
@@ -103,7 +104,7 @@ export class Market {
       const m = await reg().catch(() => null);
       const code = m ? m.errCode(String(e?.message ?? '')) : 'registry_off';
       const known = /^[a-z_]{2,30}$/.test(code) ? code : 'error';
-      if (known === 'error') console.warn('[market]', op, String(e?.message ?? e).slice(0, 200));
+      if (known === 'error') { console.warn('[market]', op, String(e?.message ?? e).slice(0, 200)); Bugs.server('market ' + op + ': ' + String(e?.message ?? e).slice(0, 200), String(e?.stack ?? '').slice(0, 1500)); }
       this.bad(s, op, known);
     }
   }

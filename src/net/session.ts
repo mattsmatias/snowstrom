@@ -43,7 +43,7 @@ const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= ma
 
 /** Turns raw text into a known packet, or null if anything about it is off. Unknown fields are ignored. */
 export function parsePacket(raw: string): C2S | null {
-  if (raw.length > (raw.startsWith('{"h":"save"') ? 60000 : 2000)) return null;
+  if (raw.length > (raw.startsWith('{"h":"save"') ? 60000 : raw.startsWith('{"h":"bug_report"') ? 6000 : 2000)) return null;
   let o: any; try { o = JSON.parse(raw); } catch { return null; }
   if (!o || typeof o !== 'object' || typeof o.h !== 'string') return null;
   switch (o.h) {
@@ -144,6 +144,15 @@ export function parsePacket(raw: string): C2S | null {
     case 'px_motto': return str(o.text, 60) ? { h: 'px_motto', text: o.text } : null;
     case 'px_rot': return Number.isInteger(o.i) && num(o.i, 0, 500) ? { h: 'px_rot', i: o.i } : null;
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
+    // bug log: game's own error reports (bounded strings) and staff reading / marking
+    case 'bug_report': {
+      if (!['js', 'promise', 'resource', 'server', 'ui'].includes(o.kind) || !str(o.msg, 300)) return null;
+      const out: any = { h: 'bug_report', kind: o.kind, msg: o.msg };
+      for (const [k, n] of [['detail', 2000], ['page', 200], ['client', 200], ['room', 40]] as [string, number][]) { const v = o[k]; if (v === undefined || v === null) continue; if (typeof v !== 'string' || v.length > n) return null; out[k] = v; }
+      return out;
+    }
+    case 'bug_list': return { h: 'bug_list', open: o.open !== false };
+    case 'bug_mark': return Number.isInteger(o.id) && num(o.id, 1, 1e12) && ['new', 'seen', 'fixed'].includes(o.status) ? { h: 'bug_mark', id: o.id, status: o.status, open: o.open !== false } : null;
     // Rare Market: shape only (the market module checks the values); at most these fields, kept as they are
     case 'mk_me': case 'mk_list': case 'mk_hist': case 'mk_item': case 'mk_reprice': case 'adm_get': case 'mk_sell': case 'mk_unsell': case 'mk_buy': case 'mk_gift':
     case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': case 'adm_items': case 'adm_flag': case 'mk_test_clock': {

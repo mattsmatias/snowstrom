@@ -10,6 +10,7 @@ import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
 import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, clientProfile } from './game/accounts.js';
 import { banFor, banMinutes, bans, muted } from './game/mod.js';
 import { Social } from './rooms/social.js';
+import { Bugs } from './rooms/bugs.js';
 import { Market } from './rooms/market.js';
 import { makeAula } from './rooms/pixel.js';
 
@@ -20,7 +21,7 @@ let registry = 'starting', registryUrl: unknown = null;                       //
 const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
 void import('./db/items.js').then(m => { registryUrl = m.registryUrlShape(); }).catch(() => {});
 void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
-const VERSION = '2026-12-12.b19';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
+const VERSION = '2026-12-13.b20';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
@@ -30,6 +31,7 @@ const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 const social = new Social(online, muted);
 const market = new Market(online);
+const bugsLog = new Bugs(online);
 let maint = false;   // maintenance break: only moderators get in
 void store.layoutGet('_maint').then(v => { maint = !!(v && (v as { on?: boolean }).on); if (maint) console.log('[maint] maintenance break is on'); }).catch(() => {});
 
@@ -76,6 +78,7 @@ wss.on('connection', (ws, req) => {
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => console.warn('[social]', e.message)); return; }
+    if (Bugs.owns(pk.h)) { await bugsLog.handle(s, pk); return; }
     if (Market.owns(pk.h)) { await market.handle(s, pk); return; }
     if (pk.h === 'px_enter') { if (s.room && s.room !== (aula as unknown)) s.room.leave(s); aula.enter(s); return; }
     if (pk.h === 'px_sync') { if (s.room === (aula as unknown)) aula.sync(s); else { if (s.room) s.room.leave(s); aula.enter(s); } return; }   // ei huoneessa (pudonnut): takaisin sisään
@@ -162,6 +165,8 @@ setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) 
 
 // on deploy Fly sends SIGINT/SIGTERM: tell clients first, they show "server restarting" and reconnect
 let stopping = false;
+// unexpected server errors go to the bug log (and the process keeps serving)
+process.on('unhandledRejection', e => { console.warn('[unhandled]', String((e as any)?.message ?? e).slice(0, 200)); Bugs.server('unhandled: ' + String((e as any)?.message ?? e).slice(0, 250), String((e as any)?.stack ?? '').slice(0, 1500)); });
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
   if (stopping) return; stopping = true;
   for (const s of sessions) s.send({ h: 'restart', inSec: 3 });
