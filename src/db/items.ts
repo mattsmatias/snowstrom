@@ -253,12 +253,17 @@ export const items: ItemStore = PIXEL_DB
 export async function registryCheck(): Promise<string> {
   if (!(items instanceof PgItems)) return 'off';
   try {
-    const r = await items.pool.query(`select current_user as u, (select ssl from pg_stat_ssl where pid = pg_backend_pid()) as tls,
-      (select count(*) from pixel.item_definitions)::int as defs`);
-    const row = r.rows[0];
-    if (row.u !== 'pixel_server') return 'error:wrong_user';
-    if (row.tls !== true && process.env.PIXEL_DB_LOCAL_PLAIN !== '1') return 'error:no_tls';
-    return 'ok';
+    // TLS is checked on OUR side of the connection (verified certificate). Through Supabase's pooler, pg_stat_ssl
+    // describes the pooler's own link to Postgres, not ours, so it cannot be used for this.
+    const c = await items.pool.connect();
+    try {
+      const sock = (c as any).connection?.stream;
+      const tls = !!(sock && sock.encrypted && sock.authorized === true);
+      const row = (await c.query(`select current_user as u, (select count(*) from pixel.item_definitions)::int as defs`)).rows[0];
+      if (row.u !== 'pixel_server') return 'error:wrong_user';
+      if (!tls && process.env.PIXEL_DB_LOCAL_PLAIN !== '1') return 'error:no_tls';
+      return 'ok';
+    } finally { c.release(); }
   } catch (e: any) { return 'error:' + registryErr(String(e?.code ?? ''), String(e?.message ?? '')); }
 }
 function registryErr(code: string, msg: string) {
