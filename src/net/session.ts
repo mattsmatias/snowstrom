@@ -146,7 +146,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
     // Rare Market: shape only (the market module checks the values); at most these fields, kept as they are
     case 'mk_me': case 'mk_list': case 'mk_hist': case 'mk_item': case 'mk_reprice': case 'adm_get': case 'mk_sell': case 'mk_unsell': case 'mk_buy': case 'mk_gift':
-    case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': case 'adm_items': case 'adm_flag': {
+    case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': case 'adm_items': case 'adm_flag': case 'mk_test_clock': {
       if (raw.length > 2000) return null;
       const out: any = { h: o.h };
       for (const k of ['item', 'price', 'ref', 'listing', 'to', 'name', 'perm', 'reason', 'id', 'rarity', 'max', 'def', 'off', 'kind']) {

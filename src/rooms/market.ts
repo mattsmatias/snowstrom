@@ -91,6 +91,12 @@ export class Market {
       if (mem && typeof mem.ownerGrant === 'function') for (const p of PERM_LIST) mem.ownerGrant(s.user.id, p);
       if (mem && mem.settings && process.env.MARKET_TEST_START) mem.settings.startBalance = Number(process.env.MARKET_TEST_START);   // isot saldot ulkoasutestiin
     }
+    // local tests only: move the in-memory registry's clock (to build price history over days). Refused everywhere else.
+    if (op === 'mk_test_clock') {
+      const m = await reg().catch(() => null); const mem = m?.items as any;
+      if (process.env.TEST_HOOKS !== '1' || !mem || typeof mem.ownerGrant !== 'function' || !okInt(pk.price, 1, 1e7)) { this.bad(s, op, 'no_permission'); return; }
+      const hours = pk.price - 100000; mem.clock = () => Date.now() + hours * 3600000; this.ok(s, op, { hours }); return;
+    }
     try { await this.run(s, pk, op); }
     catch (e: any) {
       const m = await reg().catch(() => null);
