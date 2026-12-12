@@ -37,8 +37,8 @@ try {
   section('esine myyntiin');
   await it.define(aM, 'testi', { id: 'kissapatsas_kulta', name: 'Kultainen kissapatsas', rarity: 'ltd', maxEdition: 10 });
   await it.release(aM, 'testi', 'kissapatsas_kulta');
-  const c1 = await it.issue(aM, 'testi', 'kissapatsas_kulta', A, 'iss1');
-  const c2 = await it.issue(aM, 'testi', 'kissapatsas_kulta', A, 'iss2');
+  const c1 = await it.issue(aM, 'testijako kauppaan', 'kissapatsas_kulta', A, 'iss1');
+  const c2 = await it.issue(aM, 'testijako kauppaan', 'kissapatsas_kulta', A, 'iss2');
   ok(await code(it.sell(aB, c1.id, 50, 's0')) === 'not_owner', 'toisen esinettä ei voi myydä');
   ok(await code(it.sell(aA, c1.id, 0, 's0b')) === 'bad_price', 'hinta 0 ei käy');
   ok(await code(it.sell(aA, c1.id, 1000001, 's0c')) === 'bad_price', 'liian suuri hinta ei käy');
@@ -71,19 +71,67 @@ try {
   ok(await it.unsell(aA, l2) === true && (await it.copy(c2.id))!.location === 'inventory', 'peruutus palauttaa esineen');
   ok(await it.unsell(aA, l2) === false, 'toinen peruutus ei tee mitään');
   const l3 = await it.sell(aA, c2.id, 10, 's3');
-  await it.remove(aM, 'testipoisto', c2.id, 'rm1');
+  await it.remove(aM, 'testipoisto kaupasta', c2.id, 'rm1');
   ok((await q(`select status from pixel.listings where id = $1`, [l3]))[0].status === 'cancelled', 'ylläpidon poisto sulkee ilmoituksen');
   ok(await code(it.buy(aC, l3, 'b4')) === 'listing_closed', 'poistettua ei voi ostaa');
   ok((await it.listings()).length === 0, 'ei avoimia ilmoituksia');
 
   section('rinnakkaiset ostot: vain yksi saa');
-  const c3 = await it.issue(aM, 'testi', 'kissapatsas_kulta', B, 'iss3');
+  const c3 = await it.issue(aM, 'testijako kauppaan', 'kissapatsas_kulta', B, 'iss3');
   const l4 = await it.sell(aB, c3.id, 30, 's4');
   await it.coins(aC); await it.coins(aM);
   const res = await Promise.allSettled([it.buy(aC, l4, 'pc'), it.buy(aA, l4, 'pa'), it.buy(aM, l4, 'pm')]);
   ok(res.filter(r => r.status === 'fulfilled').length === 1, 'kolmesta rinnakkaisesta ostosta onnistuu yksi');
   const total = (await q(`select sum(balance)::int s from pixel.wallets`))[0].s, fees = (await q(`select coalesce(sum(fee),0)::int s from pixel.listings where status = 'sold'`))[0].s;
   ok(total + fees === 4 * 100, `kolikot täsmäävät: saldot ${total} + palkkiot ${fees} = 400`);
+
+  section('palkkio eri hinnoilla (floor 5 %)');
+  const want: Record<number, number> = { 1: 0, 2: 0, 5: 0, 10: 0, 19: 0, 20: 1, 50: 2, 100: 5, 1000000: 50000 };
+  await q(`update pixel.wallets set balance = balance where false`);
+  for (const [p, f] of Object.entries(want)) {
+    const got = (await q(`select ($1::bigint * pixel.setting('fee_pct') / 100)::int f`, [Number(p)]))[0].f;
+    ok(got === f, `hinta ${p}: palkkio ${got} (odotettu ${f}), myyjä saa ${Number(p) - got}`);
+  }
+
+  section('rinnakkaiset tilanteet');
+  const fresh = async (owner: Actor, ref: string) => (await it.issue(aM, 'rinnakkaistesti jako', 'kissapatsas_kulta', owner.id, ref)).id;
+  // osto ja peruutus yhtä aikaa: täsmälleen toinen onnistuu, esine yhdessä paikassa
+  const k1 = await fresh(aA, 'r1'); const lk1 = await it.sell(aA, k1, 5, 'rs1');
+  const both = await Promise.allSettled([it.buy(aB, lk1, 'rb1'), it.unsell(aA, lk1)]);
+  const bought = both[0].status === 'fulfilled', cancelled = both[1].status === 'fulfilled' && (both[1] as any).value === true;
+  const c1x = (await it.copy(k1))!;
+  ok(bought !== cancelled && (bought ? c1x.owner === B : c1x.owner === A) && c1x.location === 'inventory', `osto + peruutus: vain toinen (osto ${bought}, peruutus ${cancelled})`);
+  // osto ja ylläpidon poisto yhtä aikaa: ei lukkiutumista, täsmälleen toinen
+  const k2 = await fresh(aA, 'r2'); const lk2 = await it.sell(aA, k2, 5, 'rs2');
+  const both2 = await Promise.allSettled([it.buy(aB, lk2, 'rb2'), it.remove(aM, 'rinnakkainen poisto', k2, 'rr2')]);
+  const errs2 = both2.filter(r => r.status === 'rejected').map(r => String((r as any).reason?.message));
+  ok(!errs2.some(e => /deadlock/i.test(e)), `osto + poisto: ei lukkiutumista ${errs2}`);
+  const c2x = (await it.copy(k2))!;
+  ok((both2[0].status === 'fulfilled') !== (c2x.location === 'removed' && c2x.owner === A) || (both2[0].status === 'fulfilled' && c2x.location === 'removed' && c2x.owner === B), `osto + poisto: johdonmukainen lopputila (${c2x.owner}, ${c2x.location})`);
+  // lahja ja myynti yhtä aikaa
+  const k3 = await fresh(aA, 'r3');
+  const both3 = await Promise.allSettled([it.gift(aA, k3, C, 'rg3'), it.sell(aA, k3, 7, 'rs3')]);
+  const c3x = (await it.copy(k3))!; const openL = (await q(`select count(*)::int n from pixel.listings where item_id = $1 and status = 'open'`, [k3]))[0].n;
+  ok(both3.filter(r => r.status === 'fulfilled').length === 1 && ((c3x.owner === C && openL === 0 && c3x.location === 'inventory') || (c3x.owner === A && openL === 1 && c3x.location === 'listing')), `lahja + myynti: vain toinen (${c3x.owner}, ${c3x.location}, avoimia ${openL})`);
+  // LTD-painos täyttyy rinnakkain: ei yli painoksen, ei aukkoja
+  await it.define(aM, 'painostesti', { id: 'kissapatsas_pieni', name: 'Pieni', rarity: 'ltd', maxEdition: 3 }); await it.release(aM, 'painostesti', 'kissapatsas_pieni');
+  const iss = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => it.issue(aM, 'rinnakkainen jako', 'kissapatsas_pieni', A, 'pe' + i)));
+  const serials = iss.filter(r => r.status === 'fulfilled').map(r => (r as any).value.serial).sort();
+  ok(serials.join() === '1,2,3', `LTD 3 kpl rinnakkain 8 pyynnöllä: sarjat ${serials}`);
+
+  section('oikeudet: ei itselleen, lyhyt syy, poistettu oikeus');
+  ok(await code(it.grant(aM, 'oma oikeus testi', M, 'item_transfer')) === 'self_grant', 'ylläpitäjä ei voi antaa oikeutta itselleen');
+  ok(await code(it.revoke(aM, 'oma oikeus testi', M, 'item_issue')) === 'self_grant', 'eikä poistaa omaansa');
+  ok(await code(it.grant(aM, 'lyhyt', A, 'item_issue')) === 'reason_too_short', 'oikeuden myöntö vaatii 10 merkin syyn');
+  ok(await code(it.issue(aM, 'lyhyt', 'kissapatsas_kulta', A, 'sh1')) === 'reason_too_short', 'jako vaatii 10 merkin syyn');
+  ok(await it.grant(aM, 'Aaro auttaa jaossa', A, 'item_issue') === true, 'Maestro antaa Aarolle jako-oikeuden');
+  ok((await code(it.issue(aA, 'Aaron testijako', 'kissapatsas_kulta', A, 'aj1'))) === '', 'Aaro voi jakaa');
+  ok(await it.revoke(aM, 'oikeus pois Aarolta', A, 'item_issue') === true, 'oikeus poistetaan');
+  ok(await code(it.issue(aA, 'Aaron testijako', 'kissapatsas_kulta', A, 'aj2')) === 'no_permission', 'poistettu oikeus ei toimi heti seuraavassa pyynnössä');
+
+  section('eheystarkastus (economy_check)');
+  const chk = await q(`select * from pixel.economy_check()`);
+  for (const r of chk) ok(r.ok === true, `eheys: ${r.tarkistus} (${r.tieto})`);
 
   section('suljettu kauppa ja oikeudet');
   await q(`update pixel.economy_settings set value = 0 where key = 'market_on'`);

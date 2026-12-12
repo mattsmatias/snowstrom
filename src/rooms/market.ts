@@ -19,7 +19,7 @@ export class Market {
   constructor(private online: Map<number, Session>) {}
 
   /** the packets this module answers */
-  static owns(h: string) { return h.startsWith('mk_') || h.startsWith('adm_'); }
+  static owns(h: string) { return h.startsWith('mk_') || h.startsWith('adm_'); }   // mk_me mk_list mk_hist mk_sell mk_unsell mk_buy mk_gift adm_*
 
   private async ctx(s: Session): Promise<{ it: ItemStore; a: Actor; m: Mod }> {
     const m = await reg(); return { it: m.items, a: m.actorOf(s), m };
@@ -83,6 +83,14 @@ export class Market {
     switch (op) {
       case 'mk_me': return this.me(s);
       case 'mk_list': return this.list(s);
+      case 'mk_hist': {
+        const { it, a } = await this.ctx(s);
+        const [tr, defs] = await Promise.all([it.trades(a.id, 50), this.defMap(it)]);
+        const names = new Map<number, string>();
+        for (const id of new Set(tr.flatMap(t => [t.seller, t.buyer]))) names.set(id, (await store.byId(id))?.name ?? '?');
+        s.send({ h: 'mk_hist', list: tr.map(t => ({ at: t.at, price: t.price, fee: t.fee, serial: t.serial, sold: t.seller === a.id, other: names.get(t.seller === a.id ? t.buyer : t.seller), ...this.card(defs.get(t.def), t.def) })) } as any);
+        return;
+      }
       case 'mk_sell': {
         if (!okInt(pk.item, 1, 1e12) || !okInt(pk.price, 1, 1e7) || !REF.test(String(pk.ref))) throw new Error('bad_price');
         const { it, a } = await this.ctx(s); const id = await it.sell(a, pk.item, pk.price, pk.ref);
@@ -114,6 +122,7 @@ export class Market {
       // ---------------- admin (each needs its permission and a reason; the registry checks both) ----------------
       case 'adm_get': return this.admin(s);
       case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': if (!okStr(pk.reason, 3, 200)) throw new Error('reason_required');
+        if (op !== 'adm_define' && op !== 'adm_release' && String(pk.reason).trim().length < 10) throw new Error('reason_too_short');
     }
     switch (op) {
       case 'adm_grant': {

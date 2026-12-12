@@ -34,10 +34,11 @@ r = await ask(M.c, { h: 'adm_define', id: 'kissapatsas_kulta' + tag, name: 'Kult
 r = await ask(M.c, { h: 'adm_define', id: 'kissapatsas_kulta' + tag, name: 'X', rarity: 'rare', reason: 'tupla' }); ok('same id twice: exists', r.code === 'exists', r.code);
 r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'ennen julkaisua', ref: ref() }); ok('cannot issue before release', r.code === 'not_released', r.code);
 r = await ask(M.c, { h: 'adm_release', id: 'kissapatsas_kulta' + tag, reason: 'julkaisu' }); ok('release', r.ok, r.code);
-r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'testi', ref: ref() }); ok('issue #1 to Aada', r.ok && r.m.serial === 1, JSON.stringify(r));
+r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'testijako Aadalle', ref: ref() }); ok('issue #1 to Aada', r.ok && r.m.serial === 1, JSON.stringify(r));
 ok('Aada hears about the new item', !!(await A.c.wait('mk_gift_in').catch(() => null)));
-r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Ei' + tag, reason: 'testi', ref: ref() }); ok('unknown player: no_player', r.code === 'no_player', r.code);
+r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Ei' + tag, reason: 'testijako tuntemattomalle', ref: ref() }); ok('unknown player: no_player', r.code === 'no_player', r.code);
 r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'x', ref: ref() }); ok('reason too short', r.code === 'reason_required', r.code);
+r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'lyhyt', ref: ref() }); ok('significant action needs 10 chars', r.code === 'reason_too_short', r.code);
 M.c.send({ h: 'adm_get' }); const ad = await M.c.wait('adm_data', 5000, x => x.defs.some((d: any) => d.id === 'kissapatsas_kulta' + tag && d.issued === 1));
 ok('admin data: type, issued 1, audit log', !!ad && ad.audit.some((x: any) => x.action === 'issue'));
 // selling and buying
@@ -62,8 +63,17 @@ r = await ask(B.c, { h: 'mk_unsell', listing: l2 }); ok('Bert cancels', r.ok, r.
 r = await ask(B.c, { h: 'mk_gift', item: b2.items[0].id, to: 'Aada' + tag, ref: ref() }); ok('Bert gifts it to Aada', r.ok, r.code);
 // admin removal
 M.c.send({ h: 'adm_items', def: 'kissapatsas_kulta' + tag }); const ai = await M.c.wait('adm_items'); ok('admin sees the copy and its owner', ai.list.length === 1 && ai.list[0].owner === 'Aada' + tag);
-r = await ask(M.c, { h: 'adm_remove', item: ai.list[0].id, reason: 'testipoisto', ref: ref() }); ok('admin removes it', r.ok, r.code);
+r = await ask(M.c, { h: 'adm_remove', item: ai.list[0].id, reason: 'testipoisto kaupasta', ref: ref() }); ok('admin removes it', r.ok, r.code);
 A.c.send({ h: 'mk_me' }); a2 = await A.c.wait('mk_me', 5000, x => x.items.length === 0); ok('gone from Aada', !!a2);
+// history
+B.c.send({ h: 'mk_hist' }); const hb = await B.c.wait('mk_hist'); ok('Bert history: bought for 80 from Aada', hb.list.length === 1 && !hb.list[0].sold && hb.list[0].price === 80 && hb.list[0].other === 'Aada' + tag);
+A.c.send({ h: 'mk_hist' }); const ha = await A.c.wait('mk_hist'); ok('Aada history: sold, fee 4', ha.list.length === 1 && ha.list[0].sold && ha.list[0].fee === 4);
+// permissions: not to self; revoked permission stops working in the open session
+r = await ask(M.c, { h: 'adm_grant', name: 'Admin' + tag, perm: 'item_issue', reason: 'oma oikeus testi', off: true }); ok('admin cannot change own permissions', r.code === 'self_grant', r.code);
+r = await ask(M.c, { h: 'adm_grant', name: 'Aada' + tag, perm: 'item_issue', reason: 'Aada auttaa jaossa' }); ok('admin grants Aada issue rights', r.ok, r.code);
+r = await ask(A.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'Aadan oma testijako', ref: ref() }); ok('Aada can issue', r.ok, r.code);
+r = await ask(M.c, { h: 'adm_grant', name: 'Aada' + tag, perm: 'item_issue', reason: 'oikeus pois Aadalta', off: true }); ok('admin revokes it', r.ok, r.code);
+r = await ask(A.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' + tag, reason: 'Aadan oma testijako', ref: ref() }); ok('revoked right stops at once (same session)', r.code === 'no_permission', r.code);
 // bad shapes
 r = await ask(A.c, { h: 'mk_sell', item: 1, price: -5, ref: ref() }); ok('negative price refused', !r.ok);
 r = await ask(A.c, { h: 'mk_buy', listing: 1, ref: 'short' }); ok('bad ref refused', !r.ok);

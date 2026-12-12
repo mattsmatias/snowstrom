@@ -7,7 +7,7 @@ export const PROTOCOL = 1;
 // ---------- client -> server ----------
 export type C2S =
   // Pikselihuone (Pixeltown, src/rooms/pixel.ts): Habbo-style tile room
-  | { h: 'mk_me' | 'mk_list' | 'adm_get' | 'mk_sell' | 'mk_unsell' | 'mk_buy' | 'mk_gift' | 'adm_grant' | 'adm_define' | 'adm_release' | 'adm_issue' | 'adm_remove' | 'adm_items';
+  | { h: 'mk_me' | 'mk_list' | 'mk_hist' | 'adm_get' | 'mk_sell' | 'mk_unsell' | 'mk_buy' | 'mk_gift' | 'adm_grant' | 'adm_define' | 'adm_release' | 'adm_issue' | 'adm_remove' | 'adm_items';
       item?: number; price?: number; ref?: string; listing?: number; to?: string; name?: string; perm?: string; reason?: string; id?: string; rarity?: string; max?: number; def?: string; off?: boolean }   // Rare Market (src/rooms/market.ts)
   | { h: 'px_enter' }
   | { h: 'px_sync' }
