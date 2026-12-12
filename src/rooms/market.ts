@@ -76,6 +76,7 @@ export class Market {
     if (process.env.TEST_HOOKS === '1' && process.env.MARKET_TEST_ADMIN && s.user.name.toLowerCase() === process.env.MARKET_TEST_ADMIN.toLowerCase()) {
       const m = await reg().catch(() => null); const mem = m?.items as any;
       if (mem && typeof mem.ownerGrant === 'function') for (const p of PERM_LIST) mem.ownerGrant(s.user.id, p);
+      if (mem && mem.settings && process.env.MARKET_TEST_START) mem.settings.startBalance = Number(process.env.MARKET_TEST_START);   // isot saldot ulkoasutestiin
     }
     try { await this.run(s, pk, op); }
     catch (e: any) {
