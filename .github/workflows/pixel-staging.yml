@@ -41,6 +41,7 @@ jobs:
         working-directory: test/pg
         env:
           STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+          STAGING_DB_CA: ${{ vars.STAGING_DB_CA }}
           STAGING_PIXEL_PASSWORD: ${{ secrets.STAGING_PIXEL_PASSWORD }}
           STAGING_SECRET_KEY: ${{ secrets.STAGING_SECRET_KEY }}
           STAGING_PUBLISHABLE_KEY: ${{ vars.STAGING_PUBLISHABLE_KEY }}

@@ -1,20 +1,19 @@
 // Rare Market stage 1: the ownership registry in the real migration SQL (Postgres in-process via PGlite).
+// Pixeltown's own database: supabase/pixeltown 001 (players) + 002 (= the approved 1.1 checkpoint "006").
 // Run: npx tsx test/items_sql.ts
 import { freshDb } from './sqlbase.js';
 let pass = 0, fail = 0;
 const ok = (c: unknown, m: string) => { if (c) { pass++; } else { fail++; console.log('FAIL', m); } };
-const db = await freshDb(5);                                     // the database as it is in production now
+const db = await freshDb(1, 'supabase/pixeltown');              // Pixeltown's own database (no Snowstorm tables)
 const q = async (sql: string, p: unknown[] = []) => (await db.query<any>(sql, p)).rows;
 const err = async (sql: string, p: unknown[] = []) => { try { await db.query(sql, p); return ''; } catch (e: any) { return String(e.message); } };
 
-// existing players and their coins must survive the migration untouched
-for (const n of ['Aaro', 'Bella', 'Cecil', 'Daavid']) await q(`insert into players (name, email, pass_hash, crowns) values ($1, $2, 'x', 70)`, [n, n.toLowerCase() + '@e.fi']);
-await q(`select award(1, 30, 'test', 'pre:1')`);
+// existing players must survive the migration untouched
+for (const n of ['Aaro', 'Bella', 'Cecil', 'Daavid']) await q(`insert into players (name, email, pass_hash) values ($1, $2, 'x')`, [n, n.toLowerCase() + '@e.fi']);
 const before = JSON.stringify(await q('select * from players order by id'));
-const ledgerBefore = (await q('select count(*)::int n from crown_ledger'))[0].n;
-await db.exec((await import('node:fs')).readFileSync('supabase/migrations/006_items.sql', 'utf8'));
+await db.exec((await import('node:fs')).readFileSync('supabase/pixeltown/002_items.sql', 'utf8'));
 ok(JSON.stringify(await q('select * from players order by id')) === before, 'pelaajien tiedot ennallaan migraation jälkeen');
-ok((await q('select count(*)::int n from crown_ledger'))[0].n === ledgerBefore, 'kruunukirjanpito ennallaan');
+ok((await q(`select count(*)::int n from pg_class where relname in ('crown_ledger','matches','match_players','bans','owned_skins')`))[0].n === 0, 'Pixeltownin kannassa ei ole Snowstormin tauluja');
 const [A, B, C, D] = [1, 2, 3, 4];
 for (const p of ['item_define', 'item_release', 'item_issue', 'item_transfer', 'item_remove', 'audit_read']) await q(`insert into pixel.staff_permissions (player_id, perm) values (1, $1)`, [p]);
 
@@ -93,8 +92,8 @@ ok((await err(`select pixel.item_place($1, $2, 'aula', 1::smallint, 1::smallint,
 ok((await err(`select pixel.item_gift($1, $2, $3, 'g:6')`, [s5.id, A, B])).includes('item_removed'), 'poistettua ei voi antaa');
 
 // banned or inactive players' copies still count
-await q(`insert into bans (name, until, by_name) values ('Cecil', null, 'maestro')`);
-ok(Number((await st('kissapatsas')).circulating) === 4, 'bannatun pelaajan kappaleet pysyvät mukana');
+await q(`update players set last_seen = now() - interval '2 years' where name = 'Cecil'`);
+ok(Number((await st('kissapatsas')).circulating) === 4, 'epäaktiivisen pelaajan kappaleet pysyvät mukana');
 
 // the server role may read, but copies and history change only through the functions
 await db.exec('set role service_role');

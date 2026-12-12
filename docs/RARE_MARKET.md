@@ -1,19 +1,23 @@
-# Pixeltown Rare Market — registry (stages 1, 1.1, 1.2)
+# Pixeltown Rare Market — registry (stages 1, 1.1, 1.2, 1.3)
 
 Status: built and tested on branch `rare-market`. **Not applied to the production database. Not merged to main.**
 No collectibles are released. No coins are given to anyone. No trading.
 
 ## What exists
 
-- `supabase/migrations/006_items.sql` — the item registry in its own schema `pixel` (approved checkpoint of stage 1.1, commit 674434c).
-- `supabase/migrations/007_pixel_server.sql` — Pixeltown's own least-privilege database login, Snowstorm's key taken out
-  of `pixel`, request references bound to actor + action + content.
+Pixeltown and Snowstorm are two separate games. The registry is for **Pixeltown's own database** (its own Supabase
+project), never Snowstorm's: `supabase/pixeltown/` (Snowstorm's `supabase/migrations/` is exactly as on main).
+- `supabase/pixeltown/001_players.sql` — Pixeltown's own minimal player accounts.
+- `supabase/pixeltown/002_items.sql` — the item registry in schema `pixel` (= the approved 1.1 checkpoint "006", commit 674434c).
+- `supabase/pixeltown/003_pixel_server.sql` (was "007") — Pixeltown's own least-privilege database login, the Data API's
+  server key taken out of `pixel`, request references bound to actor + action + content.
+- `src/db/pgtls.ts` — mandatory verified TLS for every Pixeltown database connection.
 - `src/db/items.ts` — the server side: `PgItems` (production, connects as `pixel_server`), `MemoryItems` (local, same
   rules), `Actor` / `actorOf(session)`.
 - `src/game/pixelEconomy.ts` — settings of the future currency (Kolikot / Coins). Not in use.
 - Not connected to game packets yet.
 
-## Two server credentials, two economies
+## Credentials (today's shared server → separate servers: docs/PIXELTOWN_SEPARATION.md)
 
 | | Snowstorm | Pixeltown |
 |---|---|---|
@@ -29,7 +33,9 @@ the Data API.
 `pixel_server`: login, no superuser, no create role / database, no RLS bypass, no inherited rights, connection limit 40,
 `search_path = pixel, pg_temp`, statement timeout 15 s, read-only RLS policies on exactly the tables it may read. Its
 password is never in code: set by hand, stored only in the server's secrets (Fly) and in GitHub's staging environment.
-TLS: set `PIXEL_DATABASE_CA` (Supabase's CA certificate, from the dashboard) to verify the server's certificate.
+TLS is **mandatory**: `PIXEL_DATABASE_CA` (Supabase's CA certificate, PEM) must be set; the server's certificate must
+chain to it and match the host name; `sslmode` other than `verify-full` in the URL is refused. A missing or wrong
+certificate or a wrong host stops the connection (the registry does not start) — never just a warning.
 
 The database owner (`postgres`, the Supabase dashboard) can still change anything. These rules protect against the game
 server and its admins, not against the database owner.
@@ -73,7 +79,16 @@ Furniture that belongs to a room (the lobby's cat statue) is a display item: no 
 cannot be picked up. Its card shows **Näyttelyesine / Display Item**, never LTD. The same graphics can later be used by an
 owned collectible, which is a registry copy (`copyId`) and shows its rarity. (Client change: pixeltown branch `rare-market`.)
 
-## Currency plan (approved, not built)
+## Release safety
+
+- The live game's working copy holds no Rare Market code (checked by `tools/pixeltown_release_check.sh` before every live
+  release; it refuses if any rare-market file or marker is present).
+- Rare Market client work lives only on pixeltown branch `rare-market` (separate git worktree). That branch carries
+  `RARE_MARKET_BRANCH` and a `vercel.json` Ignored Build Step (`tools/vercel-guard.sh`): if it ever reaches main, Vercel
+  cancels the production deployment; previews of the branch still build.
+- Server: the registry exists only on snowstrom branch `rare-market`; Fly deploys main.
+
+## Currency plan (approved, not built) — details: docs/PIXELTOWN_ECONOMY.md
 
 Kolikot / Coins, own `pixel.wallets` (no negative balance) and `pixel.coin_ledger`; no link to crowns, no transfers
 between games, collection points separate, market values in coins, all changes checked on the server, no real money.
@@ -84,8 +99,8 @@ values in `src/game/pixelEconomy.ts` (override with env `PIXEL_ECONOMY`).
 
 Never paste a password or key into a chat, the code or GitHub files. Use a password manager.
 
-1. Supabase dashboard → **New project**: name `pixeltown-staging`, same region as production, a strong generated
-   database password (save it in your password manager).
+1. Supabase dashboard → **New project**: name `pixeltown-staging` (Pixeltown only — never Snowstorm's project), a region
+   near you, a strong generated database password (save it in your password manager).
 2. In the **staging** project → SQL Editor, run (marks the database as staging; the tests refuse any database without it):
    ```sql
    create table public.staging_guard (label text primary key);
@@ -98,37 +113,43 @@ Never paste a password or key into a chat, the code or GitHub files. Use a passw
 4. Project Settings → **API Keys**: note the publishable key; create / copy a **secret key** (`sb_secret_…`).
    Data API settings: keep *Exposed schemas* as they are (do NOT add `pixel`).
 5. **Connect** → *Session pooler* → copy the URI and put the database password in it. Note the project ref.
+   Database settings → *SSL Configuration* → **Download certificate** (the CA certificate; public, not a secret).
+   Optional but recommended: turn on *Enforce SSL on incoming connections*.
 6. GitHub → `mattsmatias/snowstrom` → Settings → **Environments** → New environment `pixel-staging`
    → Deployment branches: *Selected branches* → `pixel-staging-run`. Then add:
    - Environment secrets: `STAGING_DB_URL` (step 5), `STAGING_PIXEL_PASSWORD` (step 3), `STAGING_SECRET_KEY` (step 4)
    - Environment variables: `STAGING_SUPABASE_URL` (`https://<staging-ref>.supabase.co`), `STAGING_PUBLISHABLE_KEY`,
-     `STAGING_PROJECT_REF` (staging ref), `PRODUCTION_PROJECT_REF` (Snowstorm's production ref, so it is refused)
+     `STAGING_PROJECT_REF` (staging ref), `STAGING_DB_CA` (the whole text of the downloaded certificate),
+     `PRODUCTION_PROJECT_REF` (Snowstorm's production ref — and later Pixeltown's — so they are refused)
 7. Say "staging valmis". The tests run when branch `rare-market` is pushed to `pixel-staging-run`
    (workflow `.github/workflows/pixel-staging.yml`); the results are read from the GitHub run.
 
-The run applies migrations 001–007 to staging (001–005 once, the registry fresh each run), then tests the real Data
-API with both keys, `pixel_server`'s rights, the 12 functions through the server's production code, 20 parallel
+The run applies `supabase/pixeltown` 001–003 to staging (001 once, the registry fresh each run), then tests the real
+Data API with both keys, `pixel_server`'s rights, the 12 functions through the server's production code, 20 parallel
 connections and row locks, and `pg_dump` → restore into an empty PostgreSQL 17 on the runner. Production credentials
 are never given to the job.
 
 ## Later, for production (not now; each step needs approval)
 
-1. Run `006_items.sql` and `007_pixel_server.sql` in the production SQL editor (only adds; creates no items).
-2. Create `pixel_server` with its own password (step 3 above, a different password) — before 007, or set it after.
-3. Fly secrets: `PIXEL_DATABASE_URL` (session pooler URI with `pixel_server.<ref>`), `PIXEL_DATABASE_CA`.
+Production means Pixeltown's own new Supabase project and server (docs/PIXELTOWN_SEPARATION.md), not Snowstorm's.
+1. Run `supabase/pixeltown` 001–003 in that project's SQL editor (only adds; creates no items).
+2. Create `pixel_server` with its own password (step 3 above, a different password) before 003.
+3. Fly secrets of the Pixeltown server: `PIXEL_DATABASE_URL` (session pooler URI with `pixel_server.<ref>`),
+   `PIXEL_DATABASE_CA` (required — without it the registry does not start).
 4. Grant the first admin (SQL above).
 
 ## Tests
 
 | suite | what | run |
 |---|---|---|
-| test/items_sql.ts | 006 checkpoint rules (PGlite) | `npx tsx test/items_sql.ts` |
+| test/items_sql.ts | the 1.1 checkpoint rules (PGlite, Pixeltown 001 + 002) | `npx tsx test/items_sql.ts` |
 | test/items_store.ts | server in-memory registry, actors, bound refs | `npx tsx test/items_store.ts` |
 | test/items_types.ts | a number / plain object is not an Actor (compile check) | `npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck test/items_types.ts` |
-| test/pg/registry.ts | real PostgreSQL 17, migrations 001–007 | `cd test/pg && npm i && ../../node_modules/.bin/tsx registry.ts` |
+| test/pg/registry.ts | real PostgreSQL 17, Pixeltown 001–003 | `cd test/pg && npm i && ../../node_modules/.bin/tsx registry.ts` |
+| test/pg/tls.ts | mandatory TLS: missing / wrong CA, wrong host, no TLS, weakening URL settings | `cd test/pg && ../../node_modules/.bin/tsx tls.ts` |
 | test/pg/backup.ts | pg_dump / pg_restore round trip | `cd test/pg && ../../node_modules/.bin/tsx backup.ts` |
 | test/pg/staging.ts | the real Supabase staging run (GitHub Actions) | workflow `pixel-staging` |
-| test/pg/staging_dryrun.ts | local rehearsal of staging.ts (no Data API) | `cd test/pg && ../../node_modules/.bin/tsx staging_dryrun.ts` |
+| test/pg/staging_dryrun.ts | local rehearsal of staging.ts (no Data API; 3 rounds, the last with required TLS) | `cd test/pg && ../../node_modules/.bin/tsx staging_dryrun.ts` |
 
 ## Old Snowstorm tests
 

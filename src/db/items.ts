@@ -11,6 +11,7 @@
 import pg from 'pg';
 import { store } from './store.js';
 import { Session } from '../net/session.js';
+import { securePgConfig } from './pgtls.js';
 
 /** someone acting, as verified by the server's login session (not by anything the client sent) */
 declare const ACTOR: unique symbol;
@@ -238,11 +239,10 @@ export class MemoryItems implements ItemStore {
 }
 
 // The Pixeltown login (never Snowstorm's Supabase key). Without it (local runs) the in-memory registry is used.
-// TLS: with PIXEL_DATABASE_CA (Supabase's CA certificate, public, from the dashboard) the server's certificate is verified;
-// without it the connection is still encrypted but not verified (a warning is logged).
-const PIXEL_DB = process.env.PIXEL_DATABASE_URL, PIXEL_CA = process.env.PIXEL_DATABASE_CA;
-const local = (u: string) => /@(localhost|127\.0\.0\.1)[:/]/.test(u);
-if (PIXEL_DB && !local(PIXEL_DB) && !PIXEL_CA) console.warn('[pixel] PIXEL_DATABASE_CA missing: TLS without certificate verification');
+// TLS is mandatory (src/db/pgtls.ts): PIXEL_DATABASE_CA (Supabase's CA certificate, PEM text) must be set and the
+// server's certificate must verify and match the host. Otherwise the Pixeltown registry is not started at all.
+// Without PIXEL_DATABASE_URL (local runs) the in-memory registry is used.
+const PIXEL_DB = process.env.PIXEL_DATABASE_URL;
 export const items: ItemStore = PIXEL_DB
-  ? new PgItems(new pg.Pool({ connectionString: PIXEL_DB, max: 10, ssl: local(PIXEL_DB) ? undefined : PIXEL_CA ? { ca: PIXEL_CA, rejectUnauthorized: true } : { rejectUnauthorized: false } }))
+  ? new PgItems(new pg.Pool({ ...securePgConfig(PIXEL_DB, process.env.PIXEL_DATABASE_CA, { allowPlainLoopback: process.env.PIXEL_DB_LOCAL_PLAIN === '1' }), max: 10 }))
   : new MemoryItems(async id => { const p = await store.byId(id); return p ? { name: p.name } : null; });

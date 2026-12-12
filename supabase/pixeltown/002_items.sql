@@ -1,4 +1,4 @@
--- 006: Pixeltown item ownership registry (Rare Market stage 1 / 1.1).
+-- Pixeltown 002 (= the approved stage 1.1 migration "006", unchanged below this header): item ownership registry.
 --
 -- Separate from Snowstorm: everything lives in its own schema "pixel". Nothing here reads or changes Snowstorm's
 -- crowns, crown_ledger, award() or shop; the only shared thing is the player account (public.players.id).

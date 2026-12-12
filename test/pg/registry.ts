@@ -1,8 +1,8 @@
 // Rare Market stage 1.1: the item registry on a REAL PostgreSQL 17 server, set up like Supabase.
 //   cd test/pg && npm i && ../../node_modules/.bin/tsx registry.ts
-// Covers: migrations 001–007 (Snowstorm untouched), Snowstorm / Pixeltown separation, roles and permissions
-// (RLS, GRANT, REVOKE, EXECUTE, SECURITY DEFINER + search_path), Pixeltown's own login pixel_server vs Snowstorm's
-// service_role, admin permissions and the audit log, LTD edition lock, exhibits, request references bound to
+// Covers: Pixeltown's own database (supabase/pixeltown 001–003, no Snowstorm tables), roles and permissions
+// (RLS, GRANT, REVOKE, EXECUTE, SECURITY DEFINER + search_path), Pixeltown's own login pixel_server vs the Data API's
+// server key service_role, admin permissions and the audit log, LTD edition lock, exhibits, request references bound to
 // actor + action + content, the server's production code (PgItems) and truly concurrent requests on separate
 // database connections (row locks).
 import pg from 'pg';
@@ -26,20 +26,20 @@ async function as(role: 'service_role' | 'anon' | 'authenticated' | 'pixel_serve
 
 try {
   // ======================================================================================================
-  section('migraatio: Snowstorm koskematon');
-  await supabaseLike(own, 5);
+  section('migraatio: Pixeltownin oma kanta (ei Snowstormin tauluja)');
+  await supabaseLike(own, 1);                                     // Pixeltown 001: its own players
   for (const n of ['Maestro', 'Aaro', 'Bella', 'Cecil', 'Daavid', 'Moderaattori', 'Eemeli', 'Fanni'])
-    await q(own, `insert into players (name, email, pass_hash, crowns) values ($1, $2, 'x', 70)`, [n, n.toLowerCase() + '@e.fi']);
-  await q(own, `select award(2, 30, 'test', 'pre:1')`); await q(own, `select buy_item(2, 'fx', 'tahti', 20, 'pre:2')`);
-  const snap = async () => JSON.stringify([await q(own, 'select * from players order by id'), await q(own, 'select player_id, delta, reason, ref, balance from crown_ledger order by id'),
-    await q(own, `select proname, md5(prosrc) from pg_proc where pronamespace = 'public'::regnamespace order by 1`)]);
+    await q(own, `insert into players (name, email, pass_hash) values ($1, $2, 'x')`, [n, n.toLowerCase() + '@e.fi']);
+  const snap = async () => JSON.stringify(await q(own, 'select * from players order by id'));
   const before = await snap();
-  for (const f of ['006_items.sql', '007_pixel_server.sql']) await own.query((await import('node:fs')).readFileSync(new URL('../../supabase/migrations/' + f, import.meta.url), 'utf8'));
-  ok((await snap()) === before, 'pelaajat, kruunut, kruunukirjanpito ja Snowstormin funktiot identtiset ennen ja jälkeen (006 + 007)');
+  for (const f of ['002_items.sql', '003_pixel_server.sql']) await own.query((await import('node:fs')).readFileSync(new URL('../../supabase/pixeltown/' + f, import.meta.url), 'utf8'));
+  ok((await snap()) === before, 'pelaajat identtiset ennen ja jälkeen (002 + 003)');
+  ok((await q(own, `select count(*)::int n from pg_class where relnamespace = 'public'::regnamespace and relname in ('crown_ledger','matches','match_players','bans','owned_skins','sessions','room_state')`))[0].n === 0, 'Pixeltownin kannassa ei ole yhtään Snowstormin taulua');
+  ok((await q(own, `select count(*)::int n from pg_proc where pronamespace = 'public'::regnamespace and proname in ('award','buy_item','match_reward','use_pouch')`))[0].n === 0, 'Pixeltownin kannassa ei ole Snowstormin talousfunktioita');
   for (const t of ['item_definitions', 'item_instances', 'item_ownership_history', 'economy_audit_log', 'staff_permissions', 'item_definition_history', 'request_refs'])
     ok((await q(own, `select count(*)::int n from pixel.${t}`))[0].n === 0, `migraatio ei luo dataa: pixel.${t} tyhjä (ei testiesineitä tuotantoon)`);
   const pxSrc = (await q(own, `select string_agg(prosrc, ' ') s from pg_proc where pronamespace = 'pixel'::regnamespace`))[0].s as string;
-  ok(!/crown|award|buy_item|match_reward|ball_boost/i.test(pxSrc), 'Pixeltownin funktiot eivät viittaa kruunuihin, award()-funktioon tai Snowstormin kauppaan');
+  ok(!/crown|award|buy_item|match_reward|ball_boost/i.test(pxSrc), 'Pixeltownin funktiot eivät viittaa kruunuihin tai Snowstormin talouteen');
   ok((await q(own, `select count(*)::int n from pg_class where relnamespace = 'public'::regnamespace and relname like 'item%'`))[0].n === 0, 'public-skeemaan ei tullut talouden tauluja');
   const [M, A, B, C, D, MOD, E, F] = [1, 2, 3, 4, 5, 6, 7, 8];
   // the first admin: granted by the database owner by hand (documented step)
@@ -48,7 +48,7 @@ try {
 
   // ======================================================================================================
   section('käyttöoikeudet: roolit, GRANT/REVOKE, RLS');
-  const anon = await as('anon'), auth = await as('authenticated'), px = await as('pixel_server'), snow = await as('service_role');   // px = Pixeltown's login, snow = Snowstorm's key
+  const anon = await as('anon'), auth = await as('authenticated'), px = await as('pixel_server'), snow = await as('service_role');   // px = Pixeltown's server login, snow = the Data API's server key
   for (const [c, who] of [[anon, 'anon'], [auth, 'authenticated']] as const) {
     ok((await err(c, `select * from pixel.item_instances`)).includes('permission denied for schema pixel'), `${who}: ei pääsyä pixel-skeemaan`);
     ok((await err(c, `select pixel.item_issue(1, 'syy', 'x', 1, 'r')`)).includes('permission denied'), `${who}: ei voi kutsua ylläpitofunktioita`);
@@ -81,7 +81,7 @@ try {
   ok(fns.every(f => !f.pub && !f.an), 'yksikään funktio ei ole PUBLICin tai anonin kutsuttavissa');
   ok(fns.filter(f => f.prosecdef).every(f => f.owner === 'postgres'), 'SECURITY DEFINER -funktiot omistaa tietokannan omistaja');
   const svcFns = fns.filter(f => f.sv).map(f => f.proname).sort().join(',');
-  ok(fns.every(f => !f.snow), 'Snowstormin avain (service_role) ei voi kutsua yhtään Pixeltownin funktiota');
+  ok(fns.every(f => !f.snow), 'tietorajapinnan avain (service_role) ei voi kutsua yhtään pixel-funktiota');
   ok(svcFns === 'audit_read,item_admin_transfer,item_define,item_gift,item_issue,item_pickup,item_place,item_release,item_remove,item_update_draft,staff_grant,staff_revoke', 'Pixeltownin tunnus voi kutsua vain 12 julkista funktiota: ' + svcFns);
   // search_path hijack: temp tables with the same names must not fool the functions
   await q(px, `create temp table item_definitions (id text, name text, rarity text, released_at timestamptz, max_edition int, issued int)`);
@@ -90,28 +90,24 @@ try {
   await q(px, `discard temp`);
 
   // ======================================================================================================
-  section('palvelintunnusten erotus: pixel_server vs Snowstormin service_role');
-  // Pixeltown's login cannot touch Snowstorm's economy
+  section('vähimmäisoikeudet: pixel_server ja tietorajapinnan avain (service_role)');
+  // Pixeltown's own login cannot read or change player accounts (e-mail, password hash) or create anything
   for (const [sql, what] of [
-    [`select * from public.players`, 'pelaajataulua'], [`select crowns from public.players where id = 2`, 'kruunuja'],
-    [`update public.players set crowns = 999999 where id = 2`, 'kruunujen muuttamista'], [`select * from public.crown_ledger`, 'kruunukirjanpitoa'],
-    [`insert into public.crown_ledger (player_id, delta, reason, ref, balance) values (2, 5, 'x', 'hack', 75)`, 'kirjanpitoon kirjoittamista'],
-    [`select public.award(2, 1000, 'hack', 'hack:1')`, 'award()-funktiota'], [`select public.buy_item(2, 'fx', 'x', 0, 'hack:2')`, 'buy_item()-funktiota'],
-    [`select public.use_pouch(2)`, 'use_pouch()-funktiota'], [`select * from public.match_players`, 'otteluita'], [`select * from public.sessions`, 'kirjautumisistuntoja'],
-    [`create table public.hack (x int)`, 'taulujen luontia public-skeemaan'], [`select * from public.bans`, 'bannilistaa'],
-  ] as const) ok((await err(px, sql)).includes('permission denied'), `Pixeltownin tunnus: ei pääsyä ${what}`);
-  ok((await q(own, `select crowns from players where id = 2`))[0].crowns === 80, 'kruunut ennallaan Pixeltownin yritysten jälkeen');
+    [`select * from public.players`, 'pelaajatileihin'], [`select pass_hash from public.players`, 'salasanatiivisteisiin'],
+    [`update public.players set name = 'hack' where id = 2`, 'tilien muuttamiseen'], [`insert into public.players (name, pass_hash) values ('Hakkeri', 'x')`, 'tilien luontiin'],
+    [`create table public.hack (x int)`, 'taulujen luontiin public-skeemaan'], [`create table pixel.hack (x int)`, 'taulujen luontiin pixel-skeemaan'],
+  ] as const) ok((await err(px, sql)).includes('permission denied'), `pixel_server: ei pääsyä ${what}`);
   const pxRole = (await q(own, `select rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolinherit, rolcanlogin, rolconnlimit from pg_roles where rolname = 'pixel_server'`))[0];
   ok(!pxRole.rolsuper && !pxRole.rolcreaterole && !pxRole.rolcreatedb && !pxRole.rolbypassrls && !pxRole.rolinherit && pxRole.rolcanlogin && pxRole.rolconnlimit === 40,
     'pixel_server: ei pääkäyttäjä, ei roolien/kantojen luontia, ei RLS-ohitusta, ei perittyjä oikeuksia, yhteysraja 40');
   ok((await q(own, `select count(*)::int n from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'pixel_server'`))[0].n === 0, 'pixel_server ei kuulu mihinkään muuhun rooliin');
   ok((await q(own, `select rolpassword is null nopass from pg_authid where rolname = 'pixel_server'`))[0].nopass, 'migraatio ei aseta salasanaa (asetetaan erikseen, ei lähdekoodissa)');
-  // Snowstorm's key (service_role / Data API) cannot touch Pixeltown's collectibles, but Snowstorm itself still works
+  // the Data API's server key (service_role) of this project cannot touch the collectibles or the accounts
   for (const [sql, what] of [
     [`select * from pixel.item_instances`, 'kappaleisiin'], [`select pixel.item_issue(1, 'syyteksti', 'x', 2, 'snow:1')`, 'julkaisuun'],
     [`select pixel.item_gift(1, 2, 3, 'snow:2')`, 'lahjoihin'], [`select * from pixel.item_stats`, 'tilastoihin'], [`select * from pixel.audit_read(1, 1)`, 'audit-lokiin'],
-  ] as const) ok((await err(snow, sql)).includes('permission denied for schema pixel'), `Snowstormin avain: ei pääsyä Pixeltownin ${what}`);
-  ok((await q(snow, `select award(3, 5, 'snowstorm_test', 'snowok:1') b`))[0].b === 75, 'Snowstormin oma talous toimii edelleen service_role-avaimella');
+  ] as const) ok((await err(snow, sql)).includes('permission denied for schema pixel'), `tietorajapinnan avain: ei pääsyä ${what}`);
+  ok((await err(snow, `select * from public.players`)).includes('permission denied'), 'tietorajapinnan avain: ei pääsyä pelaajatileihin');
   ok((await q(own, `select count(*)::int n from pg_namespace n where nspname = 'pixel' and has_schema_privilege('service_role', n.oid, 'usage')`))[0].n === 0, 'service_rolella ei käyttöoikeutta pixel-skeemaan');
 
   // ======================================================================================================
@@ -186,8 +182,8 @@ try {
   ok((await q(px, `select pixel.item_admin_transfer($1, 'väärä vastaanottaja korjattu', $2, $3, $4, 't:1') r`, [M, r1.id, E, A]))[0].r === true, 'ylläpidon siirto');
   const h = await q(px, `select kind from pixel.item_ownership_history where instance_id = $1 order by id`, [r1.id]);
   ok(h.map(x => x.kind).join() === 'issue,gift,admin', 'omistajuushistoria: ' + h.map(x => x.kind));
-  await q(own, `insert into bans (name, until, by_name) values ('Bella', null, 'Maestro')`);
-  ok(Number((await q(px, `select circulating from pixel.item_stats where def_id = 'testi_lyhty'`))[0].circulating) === 4, 'bannatun pelaajan kappaleet pysyvät mukana');
+  await q(own, `update players set last_seen = now() - interval '2 years' where name = 'Bella'`);
+  ok(Number((await q(px, `select circulating from pixel.item_stats where def_id = 'testi_lyhty'`))[0].circulating) === 4, 'epäaktiivisen pelaajan kappaleet pysyvät mukana');
 
   // audit: who, why, when, old and new; append-only for the server AND for direct SQL as long as the rule stands
   const au = await q(px, `select * from pixel.audit_read($1, 1000)`, [M]);
@@ -330,11 +326,11 @@ try {
   const called = (await q(own, `select array_agg(distinct funcname order by funcname) f from pg_stat_user_functions where schemaname = 'pixel' and funcname in
     ('staff_grant','staff_revoke','item_define','item_update_draft','item_release','item_issue','item_admin_transfer','item_remove','item_gift','item_place','item_pickup','audit_read')`))[0].f;
   ok(true, 'funktiokutsut: ' + called);
-  // the same production code with Snowstorm's key would be refused by the database
+  // the same production code with the Data API's server key would be refused by the database
   const snowPool = new pg.Pool({ host: '127.0.0.1', port: srv.port, user: 'authenticator', database: 'postgres', max: 2 });
   snowPool.on('connect', c => { void c.query('set role service_role'); });
   const viaSnow = new PgItems(snowPool);
-  ok(await viaSnow.issue(MA, 'testi', 'testi_lyhty', A, 'snowpool:1').then(() => false, e => /permission denied/.test(e.message)), 'sama koodi Snowstormin avaimella: tietokanta hylkää');
+  ok(await viaSnow.issue(MA, 'testi', 'testi_lyhty', A, 'snowpool:1').then(() => false, e => /permission denied/.test(e.message)), 'sama koodi tietorajapinnan avaimella: tietokanta hylkää');
   await snowPool.end(); await pool.end();
   await anon.end(); await auth.end(); await px.end(); await snow.end();
 } catch (e: any) { fail++; console.log('KAATUI', e.stack); }

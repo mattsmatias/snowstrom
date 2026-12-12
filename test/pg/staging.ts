@@ -7,6 +7,7 @@
 //
 // Environment (all from GitHub secrets / variables):
 //   STAGING_DB_URL           owner connection (postgres), session pooler or direct          [secret]
+//   STAGING_DB_CA            Supabase's CA certificate (PEM text, public; TLS is verified)   [variable]
 //   STAGING_PIXEL_PASSWORD   password of the pixel_server login, set by hand in staging       [secret]
 //   STAGING_SUPABASE_URL     https://<ref>.supabase.co                                         [variable]
 //   STAGING_PUBLISHABLE_KEY  sb_publishable_... (or the legacy anon key)                       [variable or secret]
@@ -24,25 +25,30 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { PgItems, actorOf, type Actor } from '../../src/db/items.js';
+import { securePgConfig } from '../../src/db/pgtls.js';
+import { writeFileSync } from 'node:fs';
 import type { Session } from '../../src/net/session.js';
 process.env.PIXEL_TEST = '1';
 
 const env = (k: string, need = true) => { const v = process.env[k]; if (need && !v) { console.log(`PUUTTUU: ${k}`); process.exit(2); } return v ?? ''; };
 const DRY = process.env.LOCAL_DRY_RUN === '1';
-const OWNER_URL = env('STAGING_DB_URL'), PX_PASS = env('STAGING_PIXEL_PASSWORD');
+const OWNER_URL = env('STAGING_DB_URL'), PX_PASS = env('STAGING_PIXEL_PASSWORD'); if (!DRY) env('STAGING_DB_CA');
 const API = env('STAGING_SUPABASE_URL', !DRY), PUB = env('STAGING_PUBLISHABLE_KEY', !DRY), SECRET = env('STAGING_SECRET_KEY', !DRY);
 const EXPECT = env('STAGING_EXPECTED_REF', !DRY), PROD = process.env.PRODUCTION_REF ?? '';
-const RESTORE_URL = env('RESTORE_DB_URL'), PG_BIN = env('PG_BIN');
-const MIG = join(dirname(fileURLToPath(import.meta.url)), '../../supabase/migrations');
+const RESTORE_URL = env('RESTORE_DB_URL'), PG_BIN = env('PG_BIN'), CA = process.env.STAGING_DB_CA || undefined;
+const MIG = join(dirname(fileURLToPath(import.meta.url)), '../../supabase/pixeltown');   // Pixeltown's own database only
 
 let pass = 0, fail = 0, skipped: string[] = [];
 const ok = (c: unknown, m: string) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
 const section = (s: string) => console.log('--', s);
 const u = new URL(OWNER_URL);
 const ref = (u.username.split('.')[1] ?? u.hostname.split('.')[1] ?? '').toLowerCase();    // pooler: postgres.<ref>; direct: db.<ref>.supabase.co
-const ssl = /supabase\.(co|com)$/.test(u.hostname) ? { rejectUnauthorized: false } : undefined;   // TLS on (the Supabase CA can be added via PGSSLROOTCERT)
 const pxUrl = () => { const x = new URL(OWNER_URL); x.username = x.username.includes('.') ? 'pixel_server.' + x.username.split('.')[1] : 'pixel_server'; x.password = encodeURIComponent(PX_PASS); return x.toString(); };
-const conn = async (url: string) => { const c = new pg.Client({ connectionString: url, ssl }); await c.connect(); return c; };
+// TLS is mandatory and verified (src/db/pgtls.ts). Only the local rehearsal may use plain loopback connections.
+const cfg = (url: string) => securePgConfig(url, CA, { allowPlainLoopback: DRY });
+const conn = async (url: string) => { const c = new pg.Client(cfg(url)); await c.connect(); return c; };
+// the restore target is the runner's own throw-away database (loopback only, never a remote server)
+const connLocal = async (url: string) => { const c = new pg.Client(securePgConfig(url, undefined, { allowPlainLoopback: true })); await c.connect(); return c; };
 const q = async (c: pg.Client, sql: string, p: unknown[] = []) => (await c.query(sql, p)).rows as any[];
 const err = async (c: pg.Client, sql: string, p: unknown[] = []) => { try { await c.query(sql, p); return ''; } catch (e: any) { return String(e.message); } };
 
@@ -56,17 +62,19 @@ try {
   if (PROD && ref === PROD.toLowerCase()) { console.log('KIELTÄYTYY: tämä on tuotantoprojekti'); process.exit(3); }
   console.log(`kohde: ${DRY ? 'paikallinen kuivaharjoitus' : 'Supabase staging ' + ref} (${(await q(own, 'select version() v'))[0].v.split(' on ')[0]})`);
   ok(true, 'suojaus ok');
+  const tlsOn = async (c: pg.Client) => (await q(c, 'select ssl from pg_stat_ssl where pid = pg_backend_pid()'))[0]?.ssl === true;
+  if (CA || !DRY) ok(await tlsOn(own), 'omistajan yhteys on TLS-salattu ja varmenne tarkistettu');
 
   // ======================================================================================================
-  section('migraatiot 001–007');
+  section('migraatiot (Pixeltownin oma kanta: supabase/pixeltown 001–003)');
+  ok((await q(own, `select count(*)::int n from pg_class where relnamespace = 'public'::regnamespace and relname in ('crown_ledger','matches','match_players','owned_skins')`))[0].n === 0, 'kannassa ei ole Snowstormin tauluja (oma Pixeltown-projekti)');
   await q(own, `create table if not exists public.staging_migrations (file text primary key, md5 text not null, at timestamptz not null default now())`);
   const files = readdirSync(MIG).filter(f => /^\d{3}_.*\.sql$/.test(f)).sort();
-  const hasSnow = (await q(own, `select to_regclass('public.players') is not null h`))[0].h;
+  const hasPlayers = (await q(own, `select to_regclass('public.players') is not null h`))[0].h;
   for (const f of files) {
     const n = Number(f.slice(0, 3)), sql = readFileSync(join(MIG, f), 'utf8'), md5 = (await q(own, 'select md5($1) m', [sql]))[0].m;
-    if (n <= 5 && hasSnow) { const done = await q(own, `select md5 from public.staging_migrations where file = $1`, [f]); ok(!done.length || done[0].md5 === md5, `${f} on jo ajettu samana`); continue; }
-    if (n === 6) {                                                      // registry: fresh every run (staging only)
-      await q(own, `delete from public.crown_ledger where player_id in (select id from public.players where email like '%@staging.test')`).catch(() => {});
+    if (n === 1 && hasPlayers) { const done = await q(own, `select md5 from public.staging_migrations where file = $1`, [f]); ok(!done.length || done[0].md5 === md5, `${f} on jo ajettu samana`); continue; }
+    if (n === 2) {                                                      // registry: fresh every run (staging only)
       await q(own, `drop schema if exists pixel cascade`);
       await q(own, `delete from public.players where email like '%@staging.test'`);
     }
@@ -79,8 +87,7 @@ try {
   for (const nm of names) P.push(Number((await q(own, `insert into public.players (name, email, pass_hash) values ($1, $2, 'x') returning id`, [nm, nm.toLowerCase() + '@staging.test']))[0].id));
   const [M, A, B, C, D, MOD, E, F] = P;
   for (const p of ['item_define', 'item_release', 'item_issue', 'item_transfer', 'item_remove', 'audit_read', 'staff_admin']) await q(own, `insert into pixel.staff_permissions (player_id, perm) values ($1, $2)`, [M, p]);
-  await q(own, `select public.award($1, 30, 'staging', $2)`, [A, 'stg:' + Date.now()]);
-  const crownsA = (await q(own, `select crowns from public.players where id = $1`, [A]))[0].crowns;
+  const playersBefore = JSON.stringify(await q(own, `select id, name, email, pass_hash from public.players order by id`));
 
   // ======================================================================================================
   section('roolien oikeudet tietokannassa (anon, authenticated, service_role, pixel_server)');
@@ -91,14 +98,12 @@ try {
   for (const t of ['item_definitions', 'item_instances', 'item_ownership_history', 'staff_permissions', 'economy_audit_log', 'request_refs', 'item_definition_history'])
     for (const p of ['insert', 'update', 'delete', 'truncate']) ok(!(await priv('pixel_server', 'table', 'pixel.' + t, p)), `pixel_server: ei ${p} ${t}`);
   ok(!(await priv('pixel_server', 'table', 'pixel.economy_audit_log', 'select')) && !(await priv('pixel_server', 'table', 'pixel.request_refs', 'select')), 'pixel_server: ei suoraa lukua audit-lokiin eikä viitteisiin');
-  for (const f of ['public.award(bigint, integer, text, text)', 'public.buy_item(bigint, text, text, integer, text)', 'public.use_pouch(bigint)'])
-    ok(!(await priv('pixel_server', 'function', f, 'execute')), `pixel_server: ei Snowstormin funktiota ${f.split('(')[0]}`);
-  for (const t of ['public.players', 'public.crown_ledger', 'public.sessions', 'public.match_players'])
-    ok(!(await priv('pixel_server', 'table', t, 'select')) && !(await priv('pixel_server', 'table', t, 'update')), `pixel_server: ei pääsyä ${t}`);
+  for (const r of ['pixel_server', 'anon', 'authenticated', 'service_role'])
+    ok(!(await priv(r, 'table', 'public.players', 'select')) && !(await priv(r, 'table', 'public.players', 'update')), `${r}: ei pääsyä pelaajatileihin`);
   const fns = await q(own, `select p.proname, array_to_string(p.proconfig, ',') cfg, p.prosecdef d, has_function_privilege('anon', p.oid, 'execute') an,
       has_function_privilege('authenticated', p.oid, 'execute') au, has_function_privilege('service_role', p.oid, 'execute') sr, has_function_privilege('pixel_server', p.oid, 'execute') px
       from pg_proc p where p.pronamespace = 'pixel'::regnamespace`);
-  ok(fns.every(f => !f.an && !f.au && !f.sr), 'yksikään pixel-funktio ei ole selaimen eikä Snowstormin avaimen kutsuttavissa');
+  ok(fns.every(f => !f.an && !f.au && !f.sr), 'yksikään pixel-funktio ei ole selaimen eikä tietorajapinnan palvelinavaimen kutsuttavissa');
   ok(fns.every(f => f.cfg === 'search_path=pixel, pg_temp'), 'kaikilla pixel-funktioilla kiinteä search_path');
   ok(fns.filter(f => f.px).length === 12, `pixel_server voi kutsua tasan 12 funktiota (${fns.filter(f => f.px).length})`);
   const rls = await q(own, `select count(*) filter (where relrowsecurity)::int on_, count(*)::int n from pg_class where relnamespace = 'pixel'::regnamespace and relkind = 'r'`);
@@ -110,14 +115,14 @@ try {
   section('Pixeltownin tunnus kirjautuu itse (pooler / suora yhteys)');
   const px = await conn(pxUrl());
   ok((await q(px, 'select current_user u'))[0].u === 'pixel_server', 'kirjautui pixel_server-tunnuksella');
-  for (const [sql, what] of [[`select crowns from public.players limit 1`, 'kruunuihin'], [`update public.players set crowns = 999999 where id = ${A}`, 'kruunujen muutokseen'],
-    [`select public.award(${A}, 1000, 'hack', 'hack:${Date.now()}')`, 'award()-funktioon'], [`select * from public.crown_ledger limit 1`, 'kruunukirjanpitoon'],
-    [`insert into pixel.item_instances (def_id, owner_id) values ('x', ${A})`, 'suoraan kirjoitukseen'], [`select * from pixel.economy_audit_log`, 'audit-lokin suoraan lukuun']] as const)
+  if (CA || !DRY) ok(await tlsOn(px), 'pixel_server-yhteys on TLS-salattu ja varmenne tarkistettu');
+  for (const [sql, what] of [[`select pass_hash from public.players limit 1`, 'salasanatiivisteisiin'], [`update public.players set name = 'hack' where id = ${A}`, 'tilien muutokseen'],
+    [`create table public.hack (x int)`, 'taulujen luontiin'], [`insert into pixel.item_instances (def_id, owner_id) values ('x', ${A})`, 'suoraan kirjoitukseen'],
+    [`select * from pixel.economy_audit_log`, 'audit-lokin suoraan lukuun']] as const)
     ok((await err(px, sql)).includes('permission denied'), `pixel_server: ei pääsyä ${what}`);
-  ok((await q(own, `select crowns from public.players where id = $1`, [A]))[0].crowns === crownsA, 'kruunut ennallaan');
 
   // ======================================================================================================
-  section('Supabasen tietorajapinta (oikea PostgREST)');
+  section('Supabasen tietorajapinta (oikea PostgREST, Pixeltown-projektin avaimet)');
   if (DRY) { skipped.push('tietorajapinta (PostgREST)'); console.log('OHITETTU paikallisesti: ei PostgRESTiä'); }
   else {
     const anonSb = createClient(API, PUB, { auth: { persistSession: false } }), secSb = createClient(API, SECRET, { auth: { persistSession: false } });
@@ -128,20 +133,18 @@ try {
     const r3 = await anonSb.schema('pixel').rpc('item_issue', { p_actor: M, p_reason: 'hyökkäys', p_def: 'x', p_owner: A, p_ref: 'api:1' });
     ok(r3.error, 'selaimen avain: pixel-funktioita ei voi kutsua (' + (r3.error?.code ?? 'AUKI!') + ')');
     const r4 = await secSb.schema('pixel').from('item_instances').select('*').limit(1);
-    ok(r4.error, 'Snowstormin avain: pixel-skeema ei näy (' + (r4.error?.code ?? 'AUKI!') + ')');
+    ok(r4.error, 'palvelinavain (secret): pixel-skeema ei näy rajapinnassa (' + (r4.error?.code ?? 'AUKI!') + ')');
     const r5 = await secSb.schema('pixel').rpc('item_gift', { p_item: 1, p_from: A, p_to: B, p_ref: 'api:2' });
-    ok(r5.error, 'Snowstormin avain: pixel-funktioita ei voi kutsua (' + (r5.error?.code ?? 'AUKI!') + ')');
-    const r6 = await secSb.from('players').select('id, crowns').eq('id', A).single();
-    ok(!r6.error && r6.data?.crowns === crownsA, 'Snowstormin avain: Snowstormin oma data toimii (' + (r6.error?.message ?? 'ok') + ')');
-    const r7 = await secSb.rpc('award', { p_player: A, p_delta: 1, p_reason: 'staging_api', p_ref: 'api:award:' + Date.now() });
-    ok(!r7.error && r7.data === crownsA + 1, 'Snowstormin avain: award() toimii edelleen (' + (r7.error?.message ?? r7.data) + ')');
-    const r8 = await anonSb.rpc('award', { p_player: A, p_delta: 1000, p_reason: 'hack', p_ref: 'api:hack:' + Date.now() });
-    ok(r8.error, 'selaimen avain: award() suljettu (' + (r8.error?.code ?? 'AUKI!') + ')');
+    ok(r5.error, 'palvelinavain (secret): pixel-funktioita ei voi kutsua rajapinnan kautta (' + (r5.error?.code ?? 'AUKI!') + ')');
+    const r6 = await secSb.from('players').select('id').limit(1);
+    ok(r6.error, 'palvelinavain: pelaajatilit suljettu tietorajapinnassa (' + (r6.error?.code ?? 'AUKI!') + ')');
+    const r7 = await anonSb.rpc('item_issue', { p_actor: M, p_reason: 'hyökkäys', p_def: 'x', p_owner: A, p_ref: 'api:3' });
+    ok(r7.error, 'selaimen avain: ei funktioita public-polun kautta (' + (r7.error?.code ?? 'AUKI!') + ')');
   }
 
   // ======================================================================================================
   section('12 funktiota palvelimen tuotantokoodilla (PgItems + pixel_server)');
-  const pool = new pg.Pool({ connectionString: pxUrl(), ssl, max: 10 });
+  const pool = new pg.Pool({ ...cfg(pxUrl()), max: 10 });
   const pi = new PgItems(pool);
   const act = (id: number, name: string): Actor => actorOf({ user: { id, name, guest: false } } as unknown as Session);
   const MA = act(M, 'StgMaestro'), MO = act(MOD, 'StgMod'), PA = act(A, 'StgAaro'), PB = act(B, 'StgBella');
@@ -202,14 +205,15 @@ try {
   // ======================================================================================================
   section('varmuuskopio ja palautus (pg_dump stagingista → tyhjä PostgreSQL 17)');
   const dir = mkdtempSync(join(tmpdir(), 'stgdump-')), dump = join(dir, 'staging.dump');
-  const dumpEnv = { ...process.env, PGSSLMODE: ssl ? 'require' : 'disable' };
+  const caFile = join(dir, 'ca.crt'); if (CA) writeFileSync(caFile, CA);
+  const dumpEnv = { ...process.env, ...(CA ? { PGSSLMODE: 'verify-full', PGSSLROOTCERT: caFile } : { PGSSLMODE: DRY ? 'disable' : 'verify-full' }) };
   execFileSync(join(PG_BIN, 'pg_dump'), ['-Fc', '-n', 'public', '-n', 'pixel', '--no-publications', '--no-subscriptions', '-f', dump, '-d', OWNER_URL], { env: dumpEnv, stdio: ['ignore', 'ignore', 'pipe'], timeout: 180_000 });
   ok(true, 'pg_dump onnistui');
   // always a brand-new empty database on the restore server, so a run never restores on top of an earlier one
-  const adm = await conn(RESTORE_URL), rdb = 'stg_restore_' + Date.now().toString(36);
+  const adm = await connLocal(RESTORE_URL), rdb = 'stg_restore_' + Date.now().toString(36);
   await adm.query(`create database ${rdb}`);
   const rurl = new URL(RESTORE_URL); rurl.pathname = '/' + rdb; const RESTORE_TO = rurl.toString();
-  const rst = await conn(RESTORE_TO);
+  const rst = await connLocal(RESTORE_TO);
   const ext = (await q(own, `select n.nspname s from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'citext'`))[0]?.s ?? 'public';
   for (const r of ['anon', 'authenticated', 'service_role', 'authenticator', 'supabase_admin', 'dashboard_user']) await rst.query(`do $$ begin if not exists (select 1 from pg_roles where rolname = '${r}') then create role ${r} nologin; end if; end $$`);
   await rst.query(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'pixel_server') then create role pixel_server login noinherit nobypassrls connection limit 40; end if; end $$`);
@@ -230,6 +234,7 @@ try {
 
   // ======================================================================================================
   section('tuotanto');
+  ok(JSON.stringify(await q(own, `select id, name, email, pass_hash from public.players where id <= $1 order by id`, [P[P.length - 1]])) === playersBefore, 'pelaajatilit ennallaan koko ajon jälkeen');
   ok(true, 'tämä ajo käytti vain staging-tunnuksia: tuotannon tunnuksia ei ole annettu tälle työlle');
 } catch (e: any) { fail++; console.log('KAATUI', String(e.stack ?? e.message).replace(/postgres(ql)?:\/\/[^\s]+/g, '<yhteysosoite>')); }
 await own.end();

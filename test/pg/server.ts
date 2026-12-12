@@ -13,7 +13,8 @@ import pg from 'pg';
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, 'node_modules/@embedded-postgres/linux-x64');
 const BIN17 = join(pkg, 'native/bin');
-export const MIGRATIONS = join(here, '../../supabase/migrations');
+export const MIGRATIONS = join(here, '../../supabase/migrations');            // Snowstorm's database
+export const PIXELTOWN = join(here, '../../supabase/pixeltown');              // Pixeltown's own database
 
 function links() {
   for (const l of JSON.parse(readFileSync(join(pkg, 'native/pg-symlinks.json'), 'utf8')) as { source: string; target: string }[]) {
@@ -26,14 +27,14 @@ function userOk() { if (process.getuid?.() === 0) { try { execFileSync('id', ['p
 
 export interface PgServer { port: number; dir: string; bin: string; env: NodeJS.ProcessEnv; as(cmd: string, args: string[]): void; stop(): Promise<void>; client(role?: 'postgres' | 'authenticator'): Promise<pg.Client> }
 /** port; bin = a PostgreSQL bin directory (default: the PostgreSQL 17 from npm; '/usr/lib/postgresql/16/bin' has pg_dump / pg_restore) */
-export async function startPg(port = 54329, bin = BIN17): Promise<PgServer> {
+export async function startPg(port = 25329, bin = BIN17, extra: string[] = []): Promise<PgServer> {
   if (bin === BIN17) links(); userOk();
   const env: NodeJS.ProcessEnv = bin === BIN17 ? { ...process.env, LD_LIBRARY_PATH: join(pkg, 'native/lib') } : { ...process.env };
   const dir = mkdtempSync(join(tmpdir(), 'pg17-')); chmodSync(dir, 0o777);
   const data = join(dir, 'data');
   const [c1, a1] = asUser(join(bin, 'initdb'), ['-D', data, '-U', 'postgres', '--auth=trust', '-E', 'UTF8', '--locale=C']);
   execFileSync(c1, a1 as string[], { stdio: 'ignore', env });
-  const [c2, a2] = asUser(join(bin, 'postgres'), ['-D', data, '-p', String(port), '-k', dir, '-c', 'listen_addresses=127.0.0.1', '-c', 'max_connections=60', '-c', 'fsync=off']);
+  const [c2, a2] = asUser(join(bin, 'postgres'), ['-D', data, '-p', String(port), '-k', dir, '-c', 'listen_addresses=127.0.0.1', '-c', 'max_connections=60', '-c', 'fsync=off', ...extra]);
   const proc: ChildProcess = spawn(c2, a2 as string[], { stdio: ['ignore', 'ignore', 'pipe'], env });
   let log = ''; proc.stderr!.on('data', d => { log += d; });
   const client = async (user: 'postgres' | 'authenticator' = 'postgres') => { const c = new pg.Client({ host: '127.0.0.1', port, user, database: 'postgres' }); await c.connect(); return c; };
@@ -46,13 +47,13 @@ export async function startPg(port = 54329, bin = BIN17): Promise<PgServer> {
   } };
 }
 
-/** Supabase's roles, then the project's migrations in order (upTo = last migration number to run) */
-export async function supabaseLike(db: pg.Client, upTo = 999) {
+/** Supabase's roles, then one game's migrations in order (upTo = last number; dir = PIXELTOWN or MIGRATIONS, never both) */
+export async function supabaseLike(db: pg.Client, upTo = 999, dir = PIXELTOWN) {
   await db.query(`create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
     create role authenticator login noinherit; grant anon, authenticated, service_role to authenticator;
     create extension if not exists citext;`);
-  for (const f of readdirSync(MIGRATIONS).sort()) {
+  for (const f of readdirSync(dir).sort()) {
     if (Number(f.slice(0, 3)) > upTo) continue;
-    try { await db.query(readFileSync(join(MIGRATIONS, f), 'utf8')); } catch (e: any) { throw new Error(f + ': ' + e.message); }
+    try { await db.query(readFileSync(join(dir, f), 'utf8')); } catch (e: any) { throw new Error(f + ': ' + e.message); }
   }
 }

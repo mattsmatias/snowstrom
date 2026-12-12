@@ -7,7 +7,7 @@ import { startPg, supabaseLike } from './server.js';
 let pass = 0, fail = 0;
 const ok = (c: unknown, m: string) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
 const BIN16 = '/usr/lib/postgresql/16/bin';
-const a = await startPg(54331, BIN16), b = await startPg(54332, BIN16);
+const a = await startPg(25331, BIN16), b = await startPg(25332, BIN16);
 try {
   const da = await a.client(); await supabaseLike(da);
   for (const n of ['Maestro', 'Aaro', 'Bella']) await da.query(`insert into players (name, email, pass_hash) values ($1, $2, 'x')`, [n, n + '@e.fi']);

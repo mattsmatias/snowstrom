@@ -1,4 +1,4 @@
--- 007: Pixeltown's own least-privilege server login, and idempotency references bound to who/what/content.
+-- Pixeltown 003 (was "007"): Pixeltown's own least-privilege server login, and idempotency references bound to who/what/content.
 -- (006 is the approved stage 1.1 checkpoint and stays as it is; this migration only adds and narrows.)
 --
 -- 1. pixel_server: the ONLY database login that can use Pixeltown's economy (schema "pixel").
