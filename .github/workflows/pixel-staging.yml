@@ -1,0 +1,52 @@
+# Pixeltown Rare Market: tests against the Supabase STAGING project only (never production).
+# Starts only when the branch "pixel-staging-run" is pushed. Secrets live in the GitHub environment "pixel-staging"
+# (Settings → Environments), which can be limited to that branch. They are never written into the code or the log.
+name: pixel-staging
+on:
+  push:
+    branches: [pixel-staging-run]
+permissions:
+  contents: read
+concurrency:
+  group: pixel-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: pixel-staging
+    services:
+      restore:                       # an empty PostgreSQL 17 on the runner: target of the restore test, thrown away after
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore-test-only
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: PostgreSQL 17 tools (pg_dump / pg_restore)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+      - run: npm ci
+      - run: npm ci
+        working-directory: test/pg
+      - name: Staging tests
+        working-directory: test/pg
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+          STAGING_PIXEL_PASSWORD: ${{ secrets.STAGING_PIXEL_PASSWORD }}
+          STAGING_SECRET_KEY: ${{ secrets.STAGING_SECRET_KEY }}
+          STAGING_PUBLISHABLE_KEY: ${{ vars.STAGING_PUBLISHABLE_KEY }}
+          STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_EXPECTED_REF: ${{ vars.STAGING_PROJECT_REF }}
+          PRODUCTION_REF: ${{ vars.PRODUCTION_PROJECT_REF }}
+          RESTORE_DB_URL: postgresql://postgres:restore-test-only@localhost:55432/postgres
+          PG_BIN: /usr/lib/postgresql/17/bin
+        run: ../../node_modules/.bin/tsx staging.ts

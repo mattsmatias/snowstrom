@@ -1,12 +1,26 @@
-// Pixeltown item ownership registry (Rare Market stage 1 / 1.1). One row per copy: who owns it and where it is.
-// Pixeltown's economy is separate from Snowstorm: it lives in the database schema "pixel" and never touches
-// Snowstorm's crowns. SupabaseItems calls the functions in supabase/migrations/006_items.sql; MemoryItems has the
-// same rules for local runs and tests. Errors are thrown as short codes:
+// Pixeltown item ownership registry (Rare Market stage 1 / 1.1 / 1.2). One row per copy: who owns it and where it is.
+// Pixeltown's economy is separate from Snowstorm: it lives in the database schema "pixel", is reached with its own
+// least-privilege database login (pixel_server, migration 007) and never touches Snowstorm's crowns.
+// PgItems is production; MemoryItems has the same rules for local runs and tests. Errors are thrown as short codes:
 //   no_item, not_released, edition_full, not_owner, item_busy, item_removed, no_player, same_owner, no_permission,
-//   reason_required, edition_fixed, rarity_fixed, release_fixed, released_fixed, exists, bad_def, ref_used
-// Admin actions take the admin's player id and a reason; each needs its own permission (Perm).
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+//   reason_required, edition_fixed, rarity_fixed, release_fixed, released_fixed, exists, bad_def, ref_used, bad_ref,
+//   not_logged_in
+//
+// WHO acts is never a number from a packet: every action takes an Actor, and an Actor can only be made from the
+// server's own logged-in Session (actorOf). Admin actions additionally need the actor's permission in the database.
+import pg from 'pg';
 import { store } from './store.js';
+import { Session } from '../net/session.js';
+
+/** someone acting, as verified by the server's login session (not by anything the client sent) */
+declare const ACTOR: unique symbol;
+export interface Actor { readonly id: number; readonly name: string; readonly [ACTOR]: true }
+/** the acting player of a logged-in session. Guests and sessions without a login cannot act. */
+export function actorOf(s: Session): Actor {
+  if (!(s instanceof Session) && process.env.PIXEL_TEST !== '1') throw new Error('not_logged_in');   // only real sessions (tests: PIXEL_TEST=1)
+  const u = s.user; if (!u || u.guest || !Number.isInteger(u.id) || u.id <= 0) throw new Error('not_logged_in');
+  return Object.freeze({ id: u.id, name: u.name }) as Actor;
+}
 
 export type Rarity = 'common' | 'rare' | 'ltd';
 export type Place = 'inventory' | 'room' | 'listing' | 'removed';
@@ -30,21 +44,21 @@ export interface DefInput { id: string; name: string; rarity: Rarity; releasePri
 
 export interface ItemStore {
   // admin (each needs a permission and a reason)
-  grant(actor: number, reason: string, player: number, perm: Perm): Promise<boolean>;
-  revoke(actor: number, reason: string, player: number, perm: Perm): Promise<boolean>;
-  define(actor: number, reason: string, d: DefInput): Promise<void>;
+  grant(actor: Actor, reason: string, player: number, perm: Perm): Promise<boolean>;
+  revoke(actor: Actor, reason: string, player: number, perm: Perm): Promise<boolean>;
+  define(actor: Actor, reason: string, d: DefInput): Promise<void>;
   /** change a type that is not released yet */
-  updateDraft(actor: number, reason: string, d: Omit<DefInput, 'rarity'>): Promise<void>;
+  updateDraft(actor: Actor, reason: string, d: Omit<DefInput, 'rarity'>): Promise<void>;
   /** release: copies can be issued from now on; the type and an LTD's edition are locked for good */
-  release(actor: number, reason: string, id: string): Promise<void>;
-  issue(actor: number, reason: string, def: string, owner: number, ref: string): Promise<{ id: number; serial: number | null }>;
-  adminTransfer(actor: number, reason: string, id: number, from: number, to: number, ref: string): Promise<boolean | null>;
-  remove(actor: number, reason: string, id: number, ref: string): Promise<boolean | null>;
-  auditRead(actor: number, limit?: number): Promise<AuditRow[]>;
-  // player actions (the server knows who the player is)
-  gift(id: number, from: number, to: number, ref: string): Promise<boolean | null>;
-  place(id: number, owner: number, room: string, x: number, y: number, rot: number): Promise<boolean>;
-  pickup(id: number, owner: number): Promise<boolean>;
+  release(actor: Actor, reason: string, id: string): Promise<void>;
+  issue(actor: Actor, reason: string, def: string, owner: number, ref: string): Promise<{ id: number; serial: number | null }>;
+  adminTransfer(actor: Actor, reason: string, id: number, from: number, to: number, ref: string): Promise<boolean | null>;
+  remove(actor: Actor, reason: string, id: number, ref: string): Promise<boolean | null>;
+  auditRead(actor: Actor, limit?: number): Promise<AuditRow[]>;
+  // player actions: the actor is the player (from the session); a ref is bound to actor + action + content
+  gift(actor: Actor, id: number, to: number, ref: string): Promise<boolean | null>;
+  place(actor: Actor, id: number, room: string, x: number, y: number, rot: number): Promise<boolean>;
+  pickup(actor: Actor, id: number): Promise<boolean>;
   // reading
   perms(player: number): Promise<Perm[]>;
   def(id: string): Promise<ItemDef | null>;
@@ -57,46 +71,49 @@ export interface ItemStore {
 }
 
 const CODES = ['no_item', 'not_released', 'edition_full', 'not_owner', 'item_busy', 'item_removed', 'no_player', 'same_owner', 'no_permission',
-  'reason_required', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'exists', 'bad_def'];
+  'reason_required', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'bad_ref', 'exists', 'bad_def', 'not_logged_in'];
 export const errCode = (msg: string) => CODES.find(c => msg.includes(c)) ?? msg;
 
-// ---------------- production (Supabase: schema "pixel" must be in the API's exposed schemas) ----------------
-const defFrom = (r: any): ItemDef => ({ id: r.id, name: r.name, rarity: r.rarity, releasedAt: r.released_at, releasePrice: r.release_price, maxEdition: r.max_edition, issued: Number(r.issued), refPrice: r.ref_price, refQty: r.ref_qty });
-const copyFrom = (r: any): ItemCopy => ({ id: Number(r.id), def: r.def_id, serial: r.serial, owner: Number(r.owner_id), location: r.location, room: r.room, x: r.x, y: r.y, rot: r.rot, removedAt: r.removed_at });
+// ---------------- production: Pixeltown's own database login ----------------
+// The Pixeltown side of the server connects to Postgres as "pixel_server" (migration 007), NOT with Snowstorm's
+// Supabase key: that login can use only schema "pixel" and cannot touch Snowstorm's crowns. Secret: PIXEL_DATABASE_URL
+// (Fly secret, e.g. postgresql://pixel_server.<project-ref>:<password>@<pooler-host>:5432/postgres). Never in code.
+const defFrom = (r: any): ItemDef => ({ id: r.id, name: r.name, rarity: r.rarity, releasedAt: iso(r.released_at), releasePrice: r.release_price, maxEdition: r.max_edition, issued: Number(r.issued), refPrice: r.ref_price, refQty: r.ref_qty });
+const copyFrom = (r: any): ItemCopy => ({ id: Number(r.id), def: r.def_id, serial: r.serial, owner: Number(r.owner_id), location: r.location, room: r.room, x: r.x, y: r.y, rot: r.rot, removedAt: iso(r.removed_at) });
 const n = (v: any) => (v === null || v === undefined ? null : Number(v));
-const statFrom = (r: any): ItemStats => ({ def: r.def_id, name: r.name, rarity: r.rarity, releasedAt: r.released_at, releasePrice: r.release_price, maxEdition: r.max_edition, issued: Number(r.issued),
+const iso = (v: any) => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
+const statFrom = (r: any): ItemStats => ({ def: r.def_id, name: r.name, rarity: r.rarity, releasedAt: iso(r.released_at), releasePrice: r.release_price, maxEdition: r.max_edition, issued: Number(r.issued),
   unissued: n(r.unissued), circulating: Number(r.circulating), removed: Number(r.removed), owners: Number(r.owners), onSale: Number(r.on_sale), inRooms: Number(r.in_rooms), topHolder: Number(r.top_holder) });
-const auditFrom = (r: any): AuditRow => ({ id: Number(r.id), at: r.at, actorId: n(r.actor_id), actorName: r.actor_name, action: r.action, reason: r.reason, def: r.def_id, copy: n(r.instance_id), player: n(r.player_id), old: r.old, new: r.new, ref: r.ref });
-export class SupabaseItems implements ItemStore {
-  private px;
-  constructor(sb: SupabaseClient) { this.px = sb.schema('pixel'); }
-  private async one(q: PromiseLike<{ data: any; error: any }>) { const { data, error } = await q; if (error) throw new Error(errCode(String(error.message))); return data; }
-  private rpc(fn: string, args: Record<string, unknown>) { return this.one(this.px.rpc(fn, args)); }
-  async grant(actor: number, reason: string, player: number, perm: Perm) { return await this.rpc('staff_grant', { p_actor: actor, p_reason: reason, p_player: player, p_perm: perm }) as boolean; }
-  async revoke(actor: number, reason: string, player: number, perm: Perm) { return await this.rpc('staff_revoke', { p_actor: actor, p_reason: reason, p_player: player, p_perm: perm }) as boolean; }
-  async define(actor: number, reason: string, d: DefInput) {
-    await this.rpc('item_define', { p_actor: actor, p_reason: reason, p_id: d.id, p_name: d.name, p_rarity: d.rarity, p_release_price: d.releasePrice ?? null, p_max: d.maxEdition ?? null, p_ref_price: d.refPrice ?? null, p_ref_qty: d.refQty ?? null });
+const auditFrom = (r: any): AuditRow => ({ id: Number(r.id), at: iso(r.at)!, actorId: n(r.actor_id), actorName: r.actor_name, action: r.action, reason: r.reason, def: r.def_id, copy: n(r.instance_id), player: n(r.player_id), old: r.old, new: r.new, ref: r.ref });
+export class PgItems implements ItemStore {
+  constructor(private pool: pg.Pool) {}
+  private async q(sql: string, args: unknown[]) { try { return (await this.pool.query(sql, args)).rows as any[]; } catch (e: any) { throw new Error(errCode(String(e.message))); } }
+  private async one(sql: string, args: unknown[]) { return (await this.q(sql, args))[0]?.r; }
+  async grant(a: Actor, reason: string, player: number, perm: Perm) { return await this.one('select pixel.staff_grant($1, $2, $3, $4) r', [a.id, reason, player, perm]) as boolean; }
+  async revoke(a: Actor, reason: string, player: number, perm: Perm) { return await this.one('select pixel.staff_revoke($1, $2, $3, $4) r', [a.id, reason, player, perm]) as boolean; }
+  async define(a: Actor, reason: string, d: DefInput) {
+    await this.q('select pixel.item_define($1, $2, $3, $4, $5, $6, $7, $8, $9)', [a.id, reason, d.id, d.name, d.rarity, d.releasePrice ?? null, d.maxEdition ?? null, d.refPrice ?? null, d.refQty ?? null]);
   }
-  async updateDraft(actor: number, reason: string, d: Omit<DefInput, 'rarity'>) {
-    await this.rpc('item_update_draft', { p_actor: actor, p_reason: reason, p_id: d.id, p_name: d.name, p_release_price: d.releasePrice ?? null, p_max: d.maxEdition ?? null, p_ref_price: d.refPrice ?? null, p_ref_qty: d.refQty ?? null });
+  async updateDraft(a: Actor, reason: string, d: Omit<DefInput, 'rarity'>) {
+    await this.q('select pixel.item_update_draft($1, $2, $3, $4, $5, $6, $7, $8)', [a.id, reason, d.id, d.name, d.releasePrice ?? null, d.maxEdition ?? null, d.refPrice ?? null, d.refQty ?? null]);
   }
-  async release(actor: number, reason: string, id: string) { await this.rpc('item_release', { p_actor: actor, p_reason: reason, p_id: id }); }
-  async issue(actor: number, reason: string, def: string, owner: number, ref: string) { const r = await this.rpc('item_issue', { p_actor: actor, p_reason: reason, p_def: def, p_owner: owner, p_ref: ref }); return { id: Number(r.id), serial: r.serial ?? null }; }
-  async adminTransfer(actor: number, reason: string, id: number, from: number, to: number, ref: string) { return await this.rpc('item_admin_transfer', { p_actor: actor, p_reason: reason, p_item: id, p_from: from, p_to: to, p_ref: ref }) as boolean | null; }
-  async remove(actor: number, reason: string, id: number, ref: string) { return await this.rpc('item_remove', { p_actor: actor, p_reason: reason, p_item: id, p_ref: ref }) as boolean | null; }
-  async auditRead(actor: number, limit = 100) { return ((await this.rpc('audit_read', { p_actor: actor, p_limit: limit })) ?? []).map(auditFrom); }
-  async gift(id: number, from: number, to: number, ref: string) { return await this.rpc('item_gift', { p_item: id, p_from: from, p_to: to, p_ref: ref }) as boolean | null; }
-  async place(id: number, owner: number, room: string, x: number, y: number, rot: number) { return await this.rpc('item_place', { p_item: id, p_owner: owner, p_room: room, p_x: x, p_y: y, p_rot: rot }) as boolean; }
-  async pickup(id: number, owner: number) { return await this.rpc('item_pickup', { p_item: id, p_owner: owner }) as boolean; }
-  async perms(player: number) { return ((await this.one(this.px.from('staff_permissions').select('perm').eq('player_id', player))) ?? []).map((r: any) => r.perm as Perm); }
-  async def(id: string) { const d = await this.one(this.px.from('item_definitions').select('*').eq('id', id).maybeSingle()); return d ? defFrom(d) : null; }
-  async defs() { return ((await this.one(this.px.from('item_definitions').select('*').order('created_at'))) ?? []).map(defFrom); }
-  async copy(id: number) { const d = await this.one(this.px.from('item_instances').select('*').eq('id', id).maybeSingle()); return d ? copyFrom(d) : null; }
-  async owned(owner: number) { return ((await this.one(this.px.from('item_instances').select('*').eq('owner_id', owner).neq('location', 'removed').order('id'))) ?? []).map(copyFrom); }
-  async inRoom(room: string) { return ((await this.one(this.px.from('item_instances').select('*').eq('location', 'room').eq('room', room).order('id'))) ?? []).map(copyFrom); }
-  async stats(def?: string) { let q = this.px.from('item_stats').select('*'); if (def) q = q.eq('def_id', def); return ((await this.one(q)) ?? []).map(statFrom); }
-  async history(id: number) { return ((await this.one(this.px.from('item_ownership_history').select('from_id,to_id,kind,price,at').eq('instance_id', id).order('id'))) ?? [])
-    .map((r: any) => ({ from: n(r.from_id), to: n(r.to_id), kind: r.kind, price: r.price, at: r.at })); }
+  async release(a: Actor, reason: string, id: string) { await this.q('select pixel.item_release($1, $2, $3)', [a.id, reason, id]); }
+  async issue(a: Actor, reason: string, def: string, owner: number, ref: string) { const r = await this.one('select pixel.item_issue($1, $2, $3, $4, $5) r', [a.id, reason, def, owner, ref]); return { id: Number(r.id), serial: r.serial ?? null }; }
+  async adminTransfer(a: Actor, reason: string, id: number, from: number, to: number, ref: string) { return await this.one('select pixel.item_admin_transfer($1, $2, $3, $4, $5, $6) r', [a.id, reason, id, from, to, ref]) as boolean | null; }
+  async remove(a: Actor, reason: string, id: number, ref: string) { return await this.one('select pixel.item_remove($1, $2, $3, $4) r', [a.id, reason, id, ref]) as boolean | null; }
+  async auditRead(a: Actor, limit = 100) { return (await this.q('select * from pixel.audit_read($1, $2)', [a.id, limit])).map(auditFrom); }
+  async gift(a: Actor, id: number, to: number, ref: string) { return await this.one('select pixel.item_gift($1, $2, $3, $4) r', [id, a.id, to, ref]) as boolean | null; }
+  async place(a: Actor, id: number, room: string, x: number, y: number, rot: number) { return await this.one('select pixel.item_place($1, $2, $3, $4::smallint, $5::smallint, $6::smallint) r', [id, a.id, room, x, y, rot]) as boolean; }
+  async pickup(a: Actor, id: number) { return await this.one('select pixel.item_pickup($1, $2) r', [id, a.id]) as boolean; }
+  async perms(player: number) { return (await this.q('select perm from pixel.staff_permissions where player_id = $1 order by perm', [player])).map(r => r.perm as Perm); }
+  async def(id: string) { const r = (await this.q('select * from pixel.item_definitions where id = $1', [id]))[0]; return r ? defFrom(r) : null; }
+  async defs() { return (await this.q('select * from pixel.item_definitions order by created_at, id', [])).map(defFrom); }
+  async copy(id: number) { const r = (await this.q('select * from pixel.item_instances where id = $1', [id]))[0]; return r ? copyFrom(r) : null; }
+  async owned(owner: number) { return (await this.q(`select * from pixel.item_instances where owner_id = $1 and location <> 'removed' order by id`, [owner])).map(copyFrom); }
+  async inRoom(room: string) { return (await this.q(`select * from pixel.item_instances where location = 'room' and room = $1 order by id`, [room])).map(copyFrom); }
+  async stats(def?: string) { return (await this.q(def ? 'select * from pixel.item_stats where def_id = $1' : 'select * from pixel.item_stats order by def_id', def ? [def] : [])).map(statFrom); }
+  async history(id: number) { return (await this.q('select from_id, to_id, kind, price, at from pixel.item_ownership_history where instance_id = $1 order by id', [id]))
+    .map(r => ({ from: n(r.from_id), to: n(r.to_id), kind: r.kind, price: r.price, at: iso(r.at)! })); }
 }
 
 // ---------------- local (tests, dev): the same rules in memory ----------------
@@ -110,83 +127,96 @@ function checkDef(d: Omit<DefInput, 'rarity'> & { rarity: Rarity }) {
 export class MemoryItems implements ItemStore {
   private defsM = new Map<string, ItemDef>(); private copies = new Map<number, ItemCopy>(); private seq = 0; private auditSeq = 0;
   private hist: (OwnerChange & { copy: number; ref: string })[] = []; private staff = new Set<string>();
+  private refs = new Map<string, { actor: number; key: string; result: unknown }>();
   readonly audit: AuditRow[] = [];
   constructor(private player: (id: number) => Promise<{ name: string } | null>) {}
   /** dev / tests only: what the database owner does by hand for the first admin */
   ownerGrant(player: number, perm: Perm) { this.staff.add(player + ':' + perm); }
-  private async check(actor: number, perm: Perm, reason: string) {
+  private async check(a: Actor, perm: Perm, reason: string) {
     if (!reason || reason.trim().length < 3) throw new Error('reason_required');
-    const p = await this.player(actor); if (!p || !this.staff.has(actor + ':' + perm)) throw new Error('no_permission'); return p.name;
+    const p = await this.player(a.id); if (!p || !this.staff.has(a.id + ':' + perm)) throw new Error('no_permission'); return p.name;
   }
+  /** like pixel.ref_claim: undefined = new; a value = the same actor's same request done before; else ref_used */
+  private claim(ref: string, actor: number, action: string, payload: unknown) {
+    if (!ref || ref.length > 120) throw new Error('bad_ref');
+    const key = action + ':' + JSON.stringify(payload), r = this.refs.get(ref);
+    if (!r) return undefined;
+    if (r.actor !== actor || r.key !== key) throw new Error('ref_used');
+    return r.result;
+  }
+  private done(ref: string, actor: number, action: string, payload: unknown, result: unknown) { this.refs.set(ref, { actor, key: action + ':' + JSON.stringify(payload), result }); }
   private log(r: Omit<AuditRow, 'id' | 'at'>) { this.audit.push({ id: ++this.auditSeq, at: new Date().toISOString(), ...r }); }
-  async grant(actor: number, reason: string, player: number, perm: Perm) {
-    const name = await this.check(actor, 'staff_admin', reason); if (!(await this.player(player))) throw new Error('no_player');
+  async grant(a: Actor, reason: string, player: number, perm: Perm) {
+    const name = await this.check(a, 'staff_admin', reason); if (!(await this.player(player))) throw new Error('no_player');
     if (!PERMS.includes(perm)) throw new Error('bad_def');
     const k = player + ':' + perm; if (this.staff.has(k)) return false; this.staff.add(k);
-    this.log({ actorId: actor, actorName: name, action: 'staff_grant', reason, def: null, copy: null, player, old: null, new: { perm }, ref: null }); return true;
+    this.log({ actorId: a.id, actorName: name, action: 'staff_grant', reason, def: null, copy: null, player, old: null, new: { perm }, ref: null }); return true;
   }
-  async revoke(actor: number, reason: string, player: number, perm: Perm) {
-    const name = await this.check(actor, 'staff_admin', reason); const k = player + ':' + perm; if (!this.staff.delete(k)) return false;
-    this.log({ actorId: actor, actorName: name, action: 'staff_revoke', reason, def: null, copy: null, player, old: { perm }, new: null, ref: null }); return true;
+  async revoke(a: Actor, reason: string, player: number, perm: Perm) {
+    const name = await this.check(a, 'staff_admin', reason); const k = player + ':' + perm; if (!this.staff.delete(k)) return false;
+    this.log({ actorId: a.id, actorName: name, action: 'staff_revoke', reason, def: null, copy: null, player, old: { perm }, new: null, ref: null }); return true;
   }
-  async define(actor: number, reason: string, d: DefInput) {
-    const name = await this.check(actor, 'item_define', reason); checkDef(d); if (this.defsM.has(d.id)) throw new Error('exists');
+  async define(a: Actor, reason: string, d: DefInput) {
+    const name = await this.check(a, 'item_define', reason); checkDef(d); if (this.defsM.has(d.id)) throw new Error('exists');
     const row: ItemDef = { id: d.id, name: d.name, rarity: d.rarity, releasedAt: null, releasePrice: d.releasePrice ?? null, maxEdition: d.maxEdition ?? null, issued: 0, refPrice: d.refPrice ?? null, refQty: d.refQty ?? null };
-    this.defsM.set(d.id, row); this.log({ actorId: actor, actorName: name, action: 'define', reason, def: d.id, copy: null, player: null, old: null, new: { ...row }, ref: null });
+    this.defsM.set(d.id, row); this.log({ actorId: a.id, actorName: name, action: 'define', reason, def: d.id, copy: null, player: null, old: null, new: { ...row }, ref: null });
   }
-  async updateDraft(actor: number, reason: string, d: Omit<DefInput, 'rarity'>) {
-    const name = await this.check(actor, 'item_define', reason); const o = this.defsM.get(d.id); if (!o) throw new Error('no_item');
+  async updateDraft(a: Actor, reason: string, d: Omit<DefInput, 'rarity'>) {
+    const name = await this.check(a, 'item_define', reason); const o = this.defsM.get(d.id); if (!o) throw new Error('no_item');
     if (o.releasedAt) throw new Error('released_fixed'); checkDef({ ...d, rarity: o.rarity });
     const old = { ...o }; Object.assign(o, { name: d.name, releasePrice: d.releasePrice ?? null, maxEdition: d.maxEdition ?? null, refPrice: d.refPrice ?? null, refQty: d.refQty ?? null });
-    this.log({ actorId: actor, actorName: name, action: 'update_draft', reason, def: d.id, copy: null, player: null, old, new: { ...o }, ref: null });
+    this.log({ actorId: a.id, actorName: name, action: 'update_draft', reason, def: d.id, copy: null, player: null, old, new: { ...o }, ref: null });
   }
-  async release(actor: number, reason: string, id: string) {
-    const name = await this.check(actor, 'item_release', reason);
+  async release(a: Actor, reason: string, id: string) {
+    const name = await this.check(a, 'item_release', reason);
     const d = this.defsM.get(id); if (!d) throw new Error('no_item'); if (d.releasedAt) throw new Error('release_fixed');
-    const old = { ...d }; d.releasedAt = new Date().toISOString(); this.log({ actorId: actor, actorName: name, action: 'release', reason, def: id, copy: null, player: null, old, new: { ...d }, ref: null });
+    const old = { ...d }; d.releasedAt = new Date().toISOString(); this.log({ actorId: a.id, actorName: name, action: 'release', reason, def: id, copy: null, player: null, old, new: { ...d }, ref: null });
   }
-  async issue(actor: number, reason: string, def: string, owner: number, ref: string) {
-    const name = await this.check(actor, 'item_issue', reason); const ownerOk = !!(await this.player(owner));
+  async issue(a: Actor, reason: string, def: string, owner: number, ref: string) {
+    const name = await this.check(a, 'item_issue', reason); const ownerOk = !!(await this.player(owner));
     // no await from here on: check and change happen together, like the database's row lock
+    const payload = { def, owner }, prev = this.claim(ref, a.id, 'item_issue', payload);
+    if (prev !== undefined) return prev as { id: number; serial: number | null };
     const d = this.defsM.get(def); if (!d) throw new Error('no_item');
-    const h = this.hist.find(x => x.ref === ref);
-    if (h) { const c = this.copies.get(h.copy)!; if (h.kind === 'issue' && h.to === owner && c.def === def) return { id: c.id, serial: c.serial }; throw new Error('ref_used'); }
     if (!d.releasedAt) throw new Error('not_released'); if (!ownerOk) throw new Error('no_player');
     if (d.maxEdition !== null && d.issued >= d.maxEdition) throw new Error('edition_full');
     d.issued++; const c: ItemCopy = { id: ++this.seq, def, serial: d.rarity === 'ltd' ? d.issued : null, owner, location: 'inventory', room: null, x: null, y: null, rot: null, removedAt: null };
     this.copies.set(c.id, c); this.hist.push({ copy: c.id, from: null, to: owner, kind: 'issue', price: null, at: new Date().toISOString(), ref });
-    this.log({ actorId: actor, actorName: name, action: 'issue', reason, def, copy: c.id, player: owner, old: null, new: { serial: c.serial, owner, issued: d.issued }, ref });
-    return { id: c.id, serial: c.serial };
+    this.log({ actorId: a.id, actorName: name, action: 'issue', reason, def, copy: c.id, player: owner, old: null, new: { serial: c.serial, owner, issued: d.issued }, ref });
+    const out = { id: c.id, serial: c.serial }; this.done(ref, a.id, 'item_issue', payload, out); return out;
   }
   private get(id: number) { const c = this.copies.get(id); if (!c) throw new Error('no_item'); if (c.location === 'removed') throw new Error('item_removed'); return c; }
   private async move(id: number, from: number, to: number, kind: 'gift' | 'admin', ref: string, actor: number, actorName: string, reason: string | null) {
     const toOk = !!(await this.player(to));
-    if (this.hist.some(x => x.ref === ref)) return null;
+    const action = kind === 'admin' ? 'item_admin_transfer' : 'item_gift', payload = kind === 'admin' ? { item: id, from, to } : { item: id, to };
+    if (this.claim(ref, actor, action, payload) !== undefined) return null;
     const c = this.get(id); if (c.owner !== from) throw new Error('not_owner'); if (c.location !== 'inventory') throw new Error('item_busy');
     if (to === from) throw new Error('same_owner'); if (!toOk) throw new Error('no_player');
     c.owner = to; this.hist.push({ copy: id, from, to, kind, price: null, at: new Date().toISOString(), ref });
-    this.log({ actorId: actor, actorName, action: kind === 'admin' ? 'transfer' : 'gift', reason, def: c.def, copy: id, player: to, old: { owner: from }, new: { owner: to }, ref }); return true;
+    this.log({ actorId: actor, actorName, action: kind === 'admin' ? 'transfer' : 'gift', reason, def: c.def, copy: id, player: to, old: { owner: from }, new: { owner: to }, ref });
+    this.done(ref, actor, action, payload, true); return true;
   }
-  async adminTransfer(actor: number, reason: string, id: number, from: number, to: number, ref: string) { const name = await this.check(actor, 'item_transfer', reason); return this.move(id, from, to, 'admin', ref, actor, name, reason); }
-  async gift(id: number, from: number, to: number, ref: string) { const p = await this.player(from); return this.move(id, from, to, 'gift', ref, from, p?.name ?? '?', null); }
-  async remove(actor: number, reason: string, id: number, ref: string) {
-    const name = await this.check(actor, 'item_remove', reason);
-    if (this.hist.some(x => x.ref === ref)) return null;
+  async adminTransfer(a: Actor, reason: string, id: number, from: number, to: number, ref: string) { const name = await this.check(a, 'item_transfer', reason); return this.move(id, from, to, 'admin', ref, a.id, name, reason); }
+  async gift(a: Actor, id: number, to: number, ref: string) { if (!(await this.player(a.id))) throw new Error('no_player'); return this.move(id, a.id, to, 'gift', ref, a.id, a.name, null); }
+  async remove(a: Actor, reason: string, id: number, ref: string) {
+    const name = await this.check(a, 'item_remove', reason);
+    if (this.claim(ref, a.id, 'item_remove', { item: id }) !== undefined) return null;
     const c = this.get(id); const old = { location: c.location, room: c.room };
     Object.assign(c, { location: 'removed', room: null, x: null, y: null, rot: null, removedAt: new Date().toISOString() });
     this.hist.push({ copy: id, from: c.owner, to: null, kind: 'remove', price: null, at: c.removedAt!, ref });
-    this.log({ actorId: actor, actorName: name, action: 'remove', reason, def: c.def, copy: id, player: c.owner, old, new: { location: 'removed' }, ref }); return true;
+    this.log({ actorId: a.id, actorName: name, action: 'remove', reason, def: c.def, copy: id, player: c.owner, old, new: { location: 'removed' }, ref });
+    this.done(ref, a.id, 'item_remove', { item: id }, true); return true;
   }
-  async auditRead(actor: number, limit = 100) {
-    if (!this.staff.has(actor + ':audit_read')) throw new Error('no_permission');
+  async auditRead(a: Actor, limit = 100) {
+    if (!this.staff.has(a.id + ':audit_read')) throw new Error('no_permission');
     return this.audit.slice(-Math.min(Math.max(limit, 1), 1000)).reverse().map(r => ({ ...r }));
   }
-  async place(id: number, owner: number, room: string, x: number, y: number, rot: number) {
-    const c = this.get(id); if (c.owner !== owner) throw new Error('not_owner'); if (c.location !== 'inventory' && c.location !== 'room') throw new Error('item_busy');
+  async place(a: Actor, id: number, room: string, x: number, y: number, rot: number) {
+    const c = this.get(id); if (c.owner !== a.id) throw new Error('not_owner'); if (c.location !== 'inventory' && c.location !== 'room') throw new Error('item_busy');
     Object.assign(c, { location: 'room', room, x, y, rot: rot ?? 0 }); return true;
   }
-  async pickup(id: number, owner: number) {
-    const c = this.get(id); if (c.owner !== owner) throw new Error('not_owner'); if (c.location !== 'room') throw new Error('item_busy');
+  async pickup(a: Actor, id: number) {
+    const c = this.get(id); if (c.owner !== a.id) throw new Error('not_owner'); if (c.location !== 'room') throw new Error('item_busy');
     Object.assign(c, { location: 'inventory', room: null, x: null, y: null, rot: null }); return true;
   }
   async perms(player: number) { return PERMS.filter(p => this.staff.has(player + ':' + p)); }
@@ -207,5 +237,12 @@ export class MemoryItems implements ItemStore {
   async history(id: number) { return this.hist.filter(h => h.copy === id).map(({ copy: _c, ref: _r, ...h }) => h); }
 }
 
-const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_KEY;
-export const items: ItemStore = url && key ? new SupabaseItems(createClient(url, key, { auth: { persistSession: false } })) : new MemoryItems(async id => { const p = await store.byId(id); return p ? { name: p.name } : null; });
+// The Pixeltown login (never Snowstorm's Supabase key). Without it (local runs) the in-memory registry is used.
+// TLS: with PIXEL_DATABASE_CA (Supabase's CA certificate, public, from the dashboard) the server's certificate is verified;
+// without it the connection is still encrypted but not verified (a warning is logged).
+const PIXEL_DB = process.env.PIXEL_DATABASE_URL, PIXEL_CA = process.env.PIXEL_DATABASE_CA;
+const local = (u: string) => /@(localhost|127\.0\.0\.1)[:/]/.test(u);
+if (PIXEL_DB && !local(PIXEL_DB) && !PIXEL_CA) console.warn('[pixel] PIXEL_DATABASE_CA missing: TLS without certificate verification');
+export const items: ItemStore = PIXEL_DB
+  ? new PgItems(new pg.Pool({ connectionString: PIXEL_DB, max: 10, ssl: local(PIXEL_DB) ? undefined : PIXEL_CA ? { ca: PIXEL_CA, rejectUnauthorized: true } : { rejectUnauthorized: false } }))
+  : new MemoryItems(async id => { const p = await store.byId(id); return p ? { name: p.name } : null; });
