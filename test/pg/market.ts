@@ -129,6 +129,23 @@ try {
   ok(await it.revoke(aM, 'oikeus pois Aarolta', A, 'item_issue') === true, 'oikeus poistetaan');
   ok(await code(it.issue(aA, 'Aaron testijako', 'kissapatsas_kulta', A, 'aj2')) === 'no_permission', 'poistettu oikeus ei toimi heti seuraavassa pyynnössä');
 
+  section('hinnan muutos ja osto vahvistetulla hinnalla (012)');
+  const k9 = await fresh(aA, 'r9'); const l9 = await it.sell(aA, k9, 10, 'rs9');
+  ok(await code(it.reprice(aB, l9, 5)) === 'not_owner', 'toinen ei voi muuttaa hintaa');
+  ok(await code(it.reprice(aA, l9, 0)) === 'bad_price', 'hinta 0 ei käy');
+  ok(await it.reprice(aA, l9, 12) === true && (await it.listings()).find(l => l.id === l9)!.price === 12, 'myyjä muuttaa hinnan 10 → 12');
+  ok(await code(it.buy(aB, l9, 'rb9', 10)) === 'price_changed', 'ostaja vahvisti 10, hinta nyt 12: osto estyy');
+  ok((await it.copy(k9))!.owner === A, 'esine ja kolikot ennallaan');
+  const balB = (await q(`select balance from pixel.wallets where player_id = $1`, [B]))[0].balance;
+  const pb = await it.buy(aB, l9, 'rb9b', 12); ok(pb.price === 12 && pb.balance === balB - 12, 'osto oikealla hinnalla onnistuu');
+  ok(await code(it.reprice(aA, l9, 20)) === 'listing_closed', 'myytyä ei voi hinnoitella');
+  // hinnan muutos ja osto yhtä aikaa: ostaja ei koskaan maksa vahvistamaansa enempää
+  const k10 = await fresh(aA, 'r10'); const l10 = await it.sell(aA, k10, 5, 'rs10');
+  const rr = await Promise.allSettled([it.buy(aC, l10, 'rb10', 5), it.reprice(aA, l10, 9)]);
+  const paid = (await q(`select coalesce(-sum(delta),0)::int p from pixel.coin_ledger where listing_id = $1 and reason = 'purchase'`, [l10]))[0].p;
+  ok(paid === 0 || paid === 5, `rinnakkain hinnan nosto + osto: maksettu ${paid} (0 tai 5, ei koskaan 9) ${rr.map(r => r.status)}`);
+  ok((await it.salesOf('kissapatsas_kulta')).length >= 2, 'tyypin myyntihistoria');
+
   section('eheystarkastus (economy_check)');
   const chk = await q(`select * from pixel.economy_check()`);
   for (const r of chk) ok(r.ok === true, `eheys: ${r.tarkistus} (${r.tieto})`);

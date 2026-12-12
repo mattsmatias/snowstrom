@@ -65,6 +65,18 @@ r = await ask(B.c, { h: 'mk_gift', item: b2.items[0].id, to: 'Aada' + tag, ref: 
 M.c.send({ h: 'adm_items', def: 'kissapatsas_kulta' + tag }); const ai = await M.c.wait('adm_items'); ok('admin sees the copy and its owner', ai.list.length === 1 && ai.list[0].owner === 'Aada' + tag);
 r = await ask(M.c, { h: 'adm_remove', item: ai.list[0].id, reason: 'testipoisto kaupasta', ref: ref() }); ok('admin removes it', r.ok, r.code);
 A.c.send({ h: 'mk_me' }); a2 = await A.c.wait('mk_me', 5000, x => x.items.length === 0); ok('gone from Aada', !!a2);
+// realtime, item card, reprice, buy at confirmed price
+r = await ask(M.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Bert' + tag, reason: 'testijako Bertille', ref: ref() }); ok('issue #2 to Bert', r.ok, r.code);
+B.c.msgs.forEach(m => m._used = 1); B.c.send({ h: 'mk_me' }); const bme = await B.c.wait('mk_me', 5000, x => x.items.some((i: any) => i.location === 'inventory'));
+r = await ask(B.c, { h: 'mk_sell', item: bme.items[0].id, price: 30, ref: ref() }); const l3 = r.m?.listing;
+ok('everyone hears the market changed', !!(await A.c.wait('mk_dirty', 3000).catch(() => null)) && !!(await M.c.wait('mk_dirty', 3000).catch(() => null)));
+A.c.send({ h: 'mk_item', item: bme.items[0].id }); const card = await A.c.wait('mk_item');
+ok('item card: owner, history, for sale', card.item.owner === 'Bert' + tag && card.item.price === 30 && card.hist.length >= 1 && card.hist[0].kind === 'issue' && card.market.last === 80, JSON.stringify(card).slice(0, 300));
+r = await ask(B.c, { h: 'mk_reprice', listing: l3, price: 40 }); ok('seller changes price 30 → 40', r.ok, r.code);
+r = await ask(A.c, { h: 'mk_buy', listing: l3, price: 30, ref: ref() }); ok('buyer confirmed 30: refused (price_changed)', r.code === 'price_changed', r.code);
+r = await ask(B.c, { h: 'mk_unsell', listing: l3 }); ok('cancel', r.ok, r.code);
+B.c.msgs.forEach(m => m._used = 1); B.c.send({ h: 'mk_me' }); const bme2 = await B.c.wait('mk_me', 5000, x => x.items.some((i: any) => i.location === 'inventory'));
+ok('my items carry market numbers (last sale 80)', bme2.items[0].last === 80 && bme2.items[0].sales === 1);
 // history
 B.c.send({ h: 'mk_hist' }); const hb = await B.c.wait('mk_hist'); ok('Bert history: bought for 80 from Aada', hb.list.length === 1 && !hb.list[0].sold && hb.list[0].price === 80 && hb.list[0].other === 'Aada' + tag);
 A.c.send({ h: 'mk_hist' }); const ha = await A.c.wait('mk_hist'); ok('Aada history: sold, fee 4', ha.list.length === 1 && ha.list[0].sold && ha.list[0].fee === 4);

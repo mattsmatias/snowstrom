@@ -81,13 +81,17 @@ export interface ItemStore {
   listings(): Promise<Listing[]>;
   sell(actor: Actor, item: number, price: number, ref: string): Promise<number>;
   unsell(actor: Actor, listing: number): Promise<boolean>;
-  buy(actor: Actor, listing: number, ref: string): Promise<Purchase>;
+  /** buy; with price: only at that price (price_changed if the seller changed it) */
+  buy(actor: Actor, listing: number, ref: string, price?: number): Promise<Purchase>;
+  reprice(actor: Actor, listing: number, price: number): Promise<boolean>;
+  /** finished sales of one item type, newest first (price, time) */
+  salesOf(def: string, limit?: number): Promise<{ price: number; at: string }[]>;
   /** finished trades where the player was the seller or the buyer, newest first */
   trades(player: number, limit?: number): Promise<Trade[]>;
 }
 
 const CODES = ['no_item', 'not_released', 'edition_full', 'not_owner', 'item_busy', 'item_removed', 'no_player', 'same_owner', 'no_permission',
-  'reason_required', 'reason_too_short', 'self_grant', 'market_closed', 'bad_price', 'no_listing', 'listing_closed', 'own_listing', 'no_coins', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'bad_ref', 'exists', 'bad_def', 'not_logged_in'];
+  'reason_required', 'reason_too_short', 'self_grant', 'price_changed', 'market_closed', 'bad_price', 'no_listing', 'listing_closed', 'own_listing', 'no_coins', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'bad_ref', 'exists', 'bad_def', 'not_logged_in'];
 export const errCode = (msg: string) => CODES.find(c => msg.includes(c)) ?? msg;
 
 // ---------------- production: Pixeltown's own database login ----------------
@@ -148,7 +152,12 @@ export class PgItems implements ItemStore {
       where l.status = 'sold' and (l.seller_id = $1 or l.buyer_id = $1) order by l.closed_at desc limit $2`, [player, Math.min(Math.max(limit, 1), 200)]))
       .map(r => ({ listing: Number(r.id), item: Number(r.item_id), def: r.def_id, serial: r.serial ?? null, seller: Number(r.seller_id), buyer: Number(r.buyer_id), price: Number(r.price), fee: Number(r.fee), at: iso(r.closed_at)! }));
   }
-  async buy(a: Actor, listing: number, ref: string) { const r = await this.one('select pixel.market_buy($1, $2, $3) r', [a.id, listing, ref]); return { item: Number(r.item), price: Number(r.price), fee: Number(r.fee), balance: Number(r.balance) }; }
+  async reprice(a: Actor, listing: number, price: number) { return await this.one('select pixel.market_reprice($1, $2, $3) r', [a.id, listing, price]) as boolean; }
+  async salesOf(def: string, limit = 50) {
+    return (await this.q(`select l.price, l.closed_at from pixel.listings l join pixel.item_instances i on i.id = l.item_id where i.def_id = $1 and l.status = 'sold' order by l.closed_at desc limit $2`, [def, Math.min(Math.max(limit, 1), 200)]))
+      .map(r => ({ price: Number(r.price), at: iso(r.closed_at)! }));
+  }
+  async buy(a: Actor, listing: number, ref: string, price?: number) { const r = price === undefined ? await this.one('select pixel.market_buy($1, $2, $3) r', [a.id, listing, ref]) : await this.one('select pixel.market_buy_at($1, $2, $3, $4) r', [a.id, listing, price, ref]); return { item: Number(r.item), price: Number(r.price), fee: Number(r.fee), balance: Number(r.balance) }; }
 }
 
 // ---------------- local (tests, dev): the same rules in memory ----------------
@@ -300,11 +309,21 @@ export class MemoryItems implements ItemStore {
   }
   private sold: Trade[] = [];
   async trades(player: number, limit = 50) { return this.sold.filter(t => t.seller === player || t.buyer === player).slice(-limit).reverse().map(t => ({ ...t })); }
-  async buy(a: Actor, listing: number, ref: string) {
+  async reprice(a: Actor, listing: number, price: number) {
+    if (!this.settings.marketOn) throw new Error('market_closed');
+    if (!Number.isInteger(price) || price < 1 || price > this.settings.maxPrice) throw new Error('bad_price');
+    const l = this.lists.get(listing); if (!l) throw new Error('no_listing'); if (l.seller !== a.id) throw new Error('not_owner'); if (l.status !== 'open') throw new Error('listing_closed');
+    if (l.price === price) return false; const old = l.price; l.price = price;
+    this.log({ actorId: a.id, actorName: a.name, action: 'market_reprice', reason: null, def: l.def, copy: l.item, player: a.id, old: { listing, price: old }, new: { listing, price }, ref: null }); return true;
+  }
+  async salesOf(def: string, limit = 50) { return this.sold.filter(t => t.def === def).slice(-limit).reverse().map(t => ({ price: t.price, at: t.at })); }
+  async buy(a: Actor, listing: number, ref: string, price?: number) {
     if (!this.settings.marketOn) throw new Error('market_closed'); if (!(await this.player(a.id))) throw new Error('no_player');
-    const prev = this.claim(ref, a.id, 'market_buy', { listing }); if (prev !== undefined) return prev as Purchase;
+    const key = price === undefined ? { listing } : { listing, price };
+    const prev = this.claim(ref, a.id, 'market_buy', key); if (prev !== undefined) return prev as Purchase;
     const l = this.lists.get(listing); if (!l) throw new Error('no_listing'); if (l.status !== 'open') throw new Error('listing_closed');
     if (l.seller === a.id) throw new Error('own_listing');
+    if (price !== undefined && l.price !== price) throw new Error('price_changed');
     const c = this.copies.get(l.item)!; if (c.location !== 'listing' || c.owner !== l.seller) throw new Error('listing_closed');
     const bb = this.start(a.id); this.start(l.seller); if (bb < l.price) throw new Error('no_coins');
     const fee = Math.floor(l.price * this.settings.feePct / 100);
@@ -314,7 +333,7 @@ export class MemoryItems implements ItemStore {
     this.sold.push({ listing, item: c.id, def: c.def, serial: c.serial, seller: l.seller, buyer: a.id, price: l.price, fee, at: new Date().toISOString() });
     this.hist.push({ copy: c.id, from: l.seller, to: a.id, kind: 'trade', price: l.price, at: new Date().toISOString(), ref });
     this.log({ actorId: a.id, actorName: a.name, action: 'market_buy', reason: null, def: c.def, copy: c.id, player: l.seller, old: { owner: l.seller }, new: { owner: a.id, price: l.price, fee, listing }, ref });
-    const out = { item: c.id, price: l.price, fee, balance: bb - l.price }; this.done(ref, a.id, 'market_buy', { listing }, out); return out;
+    const out = { item: c.id, price: l.price, fee, balance: bb - l.price }; this.done(ref, a.id, 'market_buy', key, out); return out;
   }
 }
 

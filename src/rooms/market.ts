@@ -33,7 +33,8 @@ export class Market {
     const { it, a } = await this.ctx(s);
     const [coins, owned, perms, eco, defs, lists] = await Promise.all([it.coins(a), it.owned(a.id), it.perms(a.id), it.economy(), this.defMap(it), it.listings()]);
     const mine = new Map(lists.filter(l => l.seller === a.id).map(l => [l.item, l]));
-    s.send({ h: 'mk_me', coins, perms, eco, items: owned.map(c => ({ id: c.id, serial: c.serial, location: c.location, listing: mine.get(c.id)?.id ?? null, price: mine.get(c.id)?.price ?? null, ...this.card(defs.get(c.def), c.def) })) } as any);
+    const pi = await this.priceInfo(it, owned.map(c => c.def));
+    s.send({ h: 'mk_me', coins, perms, eco, items: owned.map(c => ({ id: c.id, serial: c.serial, location: c.location, listing: mine.get(c.id)?.id ?? null, price: mine.get(c.id)?.price ?? null, ...this.card(defs.get(c.def), c.def), ...pi.get(c.def) })) } as any);
   }
 
   async list(s: Session) {
@@ -55,6 +56,15 @@ export class Market {
     s.send({ h: 'adm_data', perms, audit, defs: defs.map(d => ({ ...d, circulating: st.get(d.id)?.circulating ?? null, owners: st.get(d.id)?.owners ?? null, onSale: st.get(d.id)?.onSale ?? null })) } as any);
   }
 
+  /** the market changed: every open market window refreshes (clients ask again; nothing private is sent) */
+  private dirtyT: NodeJS.Timeout | null = null;
+  private dirty() { if (this.dirtyT) return; this.dirtyT = setTimeout(() => { this.dirtyT = null; for (const o of this.online.values()) o.send({ h: 'mk_dirty' } as any); }, 150); }
+  private async priceInfo(it: ItemStore, defs: string[]) {
+    const lists = await it.listings(), out = new Map<string, { last: number | null; low: number | null; sales: number }>();
+    for (const d of new Set(defs)) { const sales = await it.salesOf(d, 200); const open = lists.filter(l => l.def === d).map(l => l.price);
+      out.set(d, { last: sales[0]?.price ?? null, low: open.length ? Math.min(...open) : null, sales: sales.length }); }
+    return out;
+  }
   private ok(s: Session, op: string, extra: Record<string, unknown> = {}) { s.send({ h: 'mk_ok', op, ...extra } as any); }
   private bad(s: Session, op: string, code: string) { s.send({ h: 'mk_err', op, code } as any); }
 
@@ -94,18 +104,34 @@ export class Market {
       case 'mk_sell': {
         if (!okInt(pk.item, 1, 1e12) || !okInt(pk.price, 1, 1e7) || !REF.test(String(pk.ref))) throw new Error('bad_price');
         const { it, a } = await this.ctx(s); const id = await it.sell(a, pk.item, pk.price, pk.ref);
-        this.ok(s, op, { listing: id }); await this.me(s); return;
+        this.ok(s, op, { listing: id }); this.dirty(); await this.me(s); return;
       }
       case 'mk_unsell': {
         if (!okInt(pk.listing, 1, 1e12)) throw new Error('no_listing');
-        const { it, a } = await this.ctx(s); await it.unsell(a, pk.listing); this.ok(s, op); await this.me(s); return;
+        const { it, a } = await this.ctx(s); await it.unsell(a, pk.listing); this.ok(s, op); this.dirty(); await this.me(s); return;
+      }
+      case 'mk_reprice': {
+        if (!okInt(pk.listing, 1, 1e12) || !okInt(pk.price, 1, 1e7)) throw new Error('bad_price');
+        const { it, a } = await this.ctx(s); const changed = await it.reprice(a, pk.listing, pk.price);
+        this.ok(s, op, { price: pk.price, changed }); this.dirty(); await this.me(s); return;
+      }
+      case 'mk_item': {   // item card: the copy, its owners, the type's market numbers (not a valuation)
+        if (!okInt(pk.item, 1, 1e12)) throw new Error('no_item');
+        const { it } = await this.ctx(s); const c = await it.copy(pk.item); if (!c) throw new Error('no_item');
+        const [d, hist, pi] = await Promise.all([it.def(c.def), it.history(c.id), this.priceInfo(it, [c.def])]);
+        const names = new Map<number, string>();
+        for (const id of new Set([c.owner, ...hist.flatMap(h => [h.from, h.to]).filter((x): x is number => x != null)])) names.set(id, (await store.byId(id))?.name ?? '?');
+        const listing = (await it.listings()).find(l => l.item === c.id);
+        s.send({ h: 'mk_item', item: { id: c.id, serial: c.serial, location: c.location, owner: names.get(c.owner), listing: listing?.id ?? null, price: listing?.price ?? null, ...this.card(d ?? undefined, c.def) },
+          market: pi.get(c.def), hist: hist.map(h => ({ kind: h.kind, from: h.from == null ? null : names.get(h.from), to: h.to == null ? null : names.get(h.to), price: h.price, at: h.at })).reverse() } as any);
+        return;
       }
       case 'mk_buy': {
         if (!okInt(pk.listing, 1, 1e12) || !REF.test(String(pk.ref))) throw new Error('no_listing');
         const { it, a } = await this.ctx(s);
         const before = (await it.listings()).find(l => l.id === pk.listing);
-        const r = await it.buy(a, pk.listing, pk.ref);
-        this.ok(s, op, { price: r.price, coins: r.balance }); await this.me(s);
+        const r = await it.buy(a, pk.listing, pk.ref, okInt(pk.price, 1, 1e7) ? pk.price : undefined);
+        this.ok(s, op, { price: r.price, coins: r.balance }); this.dirty(); await this.me(s);
         if (before) {   // the seller hears about it (if online) and sees the new balance
           const seller = this.online.get(before.seller);
           if (seller) { const d = await it.def(before.def); seller.send({ h: 'mk_sold', name: d?.name ?? before.def, price: r.price, got: r.price - r.fee, buyer: s.user!.name } as any); void this.me(seller).catch(() => {}); }
@@ -152,7 +178,7 @@ export class Market {
       case 'adm_remove': {
         if (!okInt(pk.item, 1, 1e12) || !okStr(pk.reason, 3, 200) || !REF.test(String(pk.ref))) throw new Error('no_item');
         const { it, a } = await this.ctx(s); const c = await it.copy(pk.item);
-        await it.remove(a, pk.reason, pk.item, pk.ref); this.ok(s, op); await this.admin(s);
+        await it.remove(a, pk.reason, pk.item, pk.ref); this.ok(s, op); this.dirty(); await this.admin(s);
         if (c) { const t = this.online.get(c.owner); if (t) void this.me(t).catch(() => {}); }
         return;
       }
