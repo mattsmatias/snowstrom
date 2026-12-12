@@ -25,6 +25,7 @@ A.c.send({ h: 'px_walk', x: 1, y: 1 }); await sleep(150); ok('no room before ent
 A.c.send({ h: 'px_enter' }); const ra = await A.c.wait('px_room');
 ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 5 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
 ok('cat statue in the room', ra.furni.length === 1 && ra.furni[0].id === 'kissapatsas' && ra.furni[0].x === 4 && ra.furni[0].y === 0);
+ok('cat statue is a public exhibit: no owner, no serial', ra.furni[0].kind === 'exhibit' && Object.keys(ra.furni[0]).sort().join() === 'i,id,kind,rot,x,y');
 ok('I am at the door', ra.users.length === 1 && ra.users[0].x === 0 && ra.users[0].y === 2 && ra.users[0].name === 'Aatu' + tag);
 B.c.send({ h: 'px_enter' }); const rb = await B.c.wait('px_room');
 ok('second player sees the first', rb.users.length === 2 && rb.users.some((u: any) => u.id === A.a.user.id));

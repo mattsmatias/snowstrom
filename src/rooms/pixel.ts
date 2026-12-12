@@ -19,7 +19,10 @@ const PX_ADMINS = (process.env.PX_ADMINS ?? 'maestro').split(',').map(s => s.tri
 const canBuild = (s: Session) => !!s.user && (s.user.mod || PX_ADMINS.includes(s.user.name.toLowerCase()));
 
 export interface PixelRoomDef { id: string; name: string; heightmap: string[]; doors: { id: string; wall: string }[]; spawn: { x: number; y: number; dir: number } }
-export interface PixelFurni { i: number; id: string; x: number; y: number; rot: number }
+/** Room furniture that belongs to the room itself: a public exhibit (e.g. the lobby's cat statue). It uses the
+ *  sprite `id` but is NOT a registry copy: no owner, no serial, no trading, no market value, cannot be picked up.
+ *  Owned collectible copies live only in the item registry (src/db/items.ts) — the two never mix. */
+export interface PixelFurni { i: number; id: string; x: number; y: number; rot: number; kind: 'exhibit' }
 export interface PixelChat { id: number; name: string; text: string; t: number }
 export interface PixelUser { id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number; nx?: number; ny?: number }
 interface Occ { s: Session; id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number;
@@ -36,9 +39,9 @@ export class PixelRoom {
   /** saves the player's motto (account data), set by the server */
   saveMotto: (s: Session, motto: string) => void = () => {};
 
-  constructor(readonly def: PixelRoomDef, furni: Omit<PixelFurni, 'i'>[]) {
+  constructor(readonly def: PixelRoomDef, furni: Omit<PixelFurni, 'i' | 'kind'>[]) {
     def.heightmap.forEach((row, y) => [...row].forEach((ch, x) => { if (/[0-9]/.test(ch)) this.tiles.add(x + ',' + y); }));
-    this.furni = furni.map((f, i) => ({ ...f, i }));
+    this.furni = furni.map((f, i) => ({ id: f.id, x: f.x, y: f.y, rot: f.rot, i, kind: 'exhibit' as const }));   // only these fields: never an owner or a serial
   }
   get count() { return this.users.size; }
 
