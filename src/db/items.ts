@@ -43,6 +43,9 @@ export interface OwnerChange { from: number | null; to: number | null; kind: 'is
 export interface AuditRow { id: number; at: string; actorId: number | null; actorName: string; action: string; reason: string | null; def: string | null; copy: number | null; player: number | null; old: unknown; new: unknown; ref: string | null }
 export interface DefInput { id: string; name: string; rarity: Rarity; releasePrice?: number | null; maxEdition?: number | null; refPrice?: number | null; refQty?: number | null }
 
+export interface Listing { id: number; item: number; def: string; serial: number | null; seller: number; price: number; createdAt: string }
+export interface Economy { startBalance: number; feePct: number; marketOn: boolean; maxPrice: number }
+export interface Purchase { item: number; price: number; fee: number; balance: number }
 export interface ItemStore {
   // admin (each needs a permission and a reason)
   grant(actor: Actor, reason: string, player: number, perm: Perm): Promise<boolean>;
@@ -66,13 +69,22 @@ export interface ItemStore {
   defs(): Promise<ItemDef[]>;
   copy(id: number): Promise<ItemCopy | null>;
   owned(owner: number): Promise<ItemCopy[]>;
+  /** live copies of one type (admin tool) */
+  copiesOf(def: string): Promise<ItemCopy[]>;
   inRoom(room: string): Promise<ItemCopy[]>;
   stats(def?: string): Promise<ItemStats[]>;
   history(id: number): Promise<OwnerChange[]>;
+  // coins and market (010): coins() gives the start balance once and returns the balance
+  coins(actor: Actor): Promise<number>;
+  economy(): Promise<Economy>;
+  listings(): Promise<Listing[]>;
+  sell(actor: Actor, item: number, price: number, ref: string): Promise<number>;
+  unsell(actor: Actor, listing: number): Promise<boolean>;
+  buy(actor: Actor, listing: number, ref: string): Promise<Purchase>;
 }
 
 const CODES = ['no_item', 'not_released', 'edition_full', 'not_owner', 'item_busy', 'item_removed', 'no_player', 'same_owner', 'no_permission',
-  'reason_required', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'bad_ref', 'exists', 'bad_def', 'not_logged_in'];
+  'reason_required', 'market_closed', 'bad_price', 'no_listing', 'listing_closed', 'own_listing', 'no_coins', 'edition_fixed', 'rarity_fixed', 'release_fixed', 'released_fixed', 'issued_never_drops', 'bad_serial', 'ref_used', 'bad_ref', 'exists', 'bad_def', 'not_logged_in'];
 export const errCode = (msg: string) => CODES.find(c => msg.includes(c)) ?? msg;
 
 // ---------------- production: Pixeltown's own database login ----------------
@@ -111,10 +123,24 @@ export class PgItems implements ItemStore {
   async defs() { return (await this.q('select * from pixel.item_definitions order by created_at, id', [])).map(defFrom); }
   async copy(id: number) { const r = (await this.q('select * from pixel.item_instances where id = $1', [id]))[0]; return r ? copyFrom(r) : null; }
   async owned(owner: number) { return (await this.q(`select * from pixel.item_instances where owner_id = $1 and location <> 'removed' order by id`, [owner])).map(copyFrom); }
+  async copiesOf(def: string) { return (await this.q(`select * from pixel.item_instances where def_id = $1 and location <> 'removed' order by id limit 500`, [def])).map(copyFrom); }
   async inRoom(room: string) { return (await this.q(`select * from pixel.item_instances where location = 'room' and room = $1 order by id`, [room])).map(copyFrom); }
   async stats(def?: string) { return (await this.q(def ? 'select * from pixel.item_stats where def_id = $1' : 'select * from pixel.item_stats order by def_id', def ? [def] : [])).map(statFrom); }
   async history(id: number) { return (await this.q('select from_id, to_id, kind, price, at from pixel.item_ownership_history where instance_id = $1 order by id', [id]))
     .map(r => ({ from: n(r.from_id), to: n(r.to_id), kind: r.kind, price: r.price, at: iso(r.at)! })); }
+  async coins(a: Actor) { return Number(await this.one('select pixel.coins_start($1) r', [a.id])); }
+  async economy() {
+    const m = new Map((await this.q('select key, value from pixel.economy_settings', [])).map(r => [r.key as string, Number(r.value)]));
+    return { startBalance: m.get('start_balance') ?? 0, feePct: m.get('fee_pct') ?? 0, marketOn: m.get('market_on') === 1, maxPrice: m.get('max_price') ?? 1000000 };
+  }
+  async listings() {
+    return (await this.q(`select l.id, l.item_id, i.def_id, i.serial, l.seller_id, l.price, l.created_at from pixel.listings l join pixel.item_instances i on i.id = l.item_id
+      where l.status = 'open' and i.location = 'listing' order by l.created_at desc limit 200`, []))
+      .map(r => ({ id: Number(r.id), item: Number(r.item_id), def: r.def_id, serial: r.serial ?? null, seller: Number(r.seller_id), price: Number(r.price), createdAt: iso(r.created_at)! }));
+  }
+  async sell(a: Actor, item: number, price: number, ref: string) { return Number(await this.one('select pixel.market_list($1, $2, $3, $4) r', [a.id, item, price, ref])); }
+  async unsell(a: Actor, listing: number) { return await this.one('select pixel.market_cancel($1, $2) r', [a.id, listing]) as boolean; }
+  async buy(a: Actor, listing: number, ref: string) { const r = await this.one('select pixel.market_buy($1, $2, $3) r', [a.id, listing, ref]); return { item: Number(r.item), price: Number(r.price), fee: Number(r.fee), balance: Number(r.balance) }; }
 }
 
 // ---------------- local (tests, dev): the same rules in memory ----------------
@@ -203,6 +229,7 @@ export class MemoryItems implements ItemStore {
     const name = await this.check(a, 'item_remove', reason);
     if (this.claim(ref, a.id, 'item_remove', { item: id }) !== undefined) return null;
     const c = this.get(id); const old = { location: c.location, room: c.room };
+    for (const l of this.lists.values()) if (l.item === id && l.status === 'open') l.status = 'cancelled';
     Object.assign(c, { location: 'removed', room: null, x: null, y: null, rot: null, removedAt: new Date().toISOString() });
     this.hist.push({ copy: id, from: c.owner, to: null, kind: 'remove', price: null, at: c.removedAt!, ref });
     this.log({ actorId: a.id, actorName: name, action: 'remove', reason, def: c.def, copy: id, player: c.owner, old, new: { location: 'removed' }, ref });
@@ -225,6 +252,7 @@ export class MemoryItems implements ItemStore {
   async defs() { return [...this.defsM.values()].map(d => ({ ...d })); }
   async copy(id: number) { const c = this.copies.get(id); return c ? { ...c } : null; }
   async owned(owner: number) { return [...this.copies.values()].filter(c => c.owner === owner && c.location !== 'removed').map(c => ({ ...c })); }
+  async copiesOf(def: string) { return [...this.copies.values()].filter(c => c.def === def && c.location !== 'removed').map(c => ({ ...c })); }
   async inRoom(room: string) { return [...this.copies.values()].filter(c => c.location === 'room' && c.room === room).map(c => ({ ...c })); }
   async stats(def?: string) {
     return [...this.defsM.values()].filter(d => d.rarity !== 'common' && (!def || d.id === def)).map(d => {
@@ -236,6 +264,46 @@ export class MemoryItems implements ItemStore {
     });
   }
   async history(id: number) { return this.hist.filter(h => h.copy === id).map(({ copy: _c, ref: _r, ...h }) => h); }
+  // coins and market: same rules as 010
+  readonly settings = { startBalance: 100, feePct: 5, marketOn: true, maxPrice: 1000000 };
+  private wallets = new Map<number, number>(); private lists = new Map<number, Listing & { status: 'open' | 'sold' | 'cancelled' }>(); private listSeq = 0;
+  readonly ledger: { player: number; delta: number; reason: string; balance: number }[] = [];
+  private start(id: number) {
+    if (!this.wallets.has(id)) { const s = this.settings.startBalance; this.wallets.set(id, s); this.ledger.push({ player: id, delta: s, reason: 'start', balance: s }); }
+    return this.wallets.get(id)!;
+  }
+  async coins(a: Actor) { if (!(await this.player(a.id))) throw new Error('no_player'); return this.start(a.id); }
+  async economy() { return { ...this.settings }; }
+  async listings() { return [...this.lists.values()].filter(l => l.status === 'open' && this.copies.get(l.item)?.location === 'listing').reverse().map(({ status: _s, ...l }) => ({ ...l })); }
+  async sell(a: Actor, item: number, price: number, ref: string) {
+    if (!this.settings.marketOn) throw new Error('market_closed'); if (!(await this.player(a.id))) throw new Error('no_player');
+    if (!Number.isInteger(price) || price < 1 || price > this.settings.maxPrice) throw new Error('bad_price');
+    const prev = this.claim(ref, a.id, 'market_list', { item, price }); if (prev !== undefined) return (prev as { listing: number }).listing;
+    const c = this.get(item); if (c.owner !== a.id) throw new Error('not_owner'); if (c.location !== 'inventory') throw new Error('item_busy');
+    c.location = 'listing'; const l = { id: ++this.listSeq, item, def: c.def, serial: c.serial, seller: a.id, price, createdAt: new Date().toISOString(), status: 'open' as const };
+    this.lists.set(l.id, l); this.log({ actorId: a.id, actorName: a.name, action: 'market_list', reason: null, def: c.def, copy: item, player: a.id, old: null, new: { listing: l.id, price }, ref });
+    this.done(ref, a.id, 'market_list', { item, price }, { listing: l.id }); return l.id;
+  }
+  async unsell(a: Actor, listing: number) {
+    const l = this.lists.get(listing); if (!l) throw new Error('no_listing'); if (l.seller !== a.id) throw new Error('not_owner'); if (l.status !== 'open') return false;
+    l.status = 'cancelled'; const c = this.copies.get(l.item)!; if (c.location === 'listing') c.location = 'inventory';
+    this.log({ actorId: a.id, actorName: a.name, action: 'market_cancel', reason: null, def: c.def, copy: c.id, player: a.id, old: { listing, price: l.price }, new: null, ref: 'cancel:' + listing }); return true;
+  }
+  async buy(a: Actor, listing: number, ref: string) {
+    if (!this.settings.marketOn) throw new Error('market_closed'); if (!(await this.player(a.id))) throw new Error('no_player');
+    const prev = this.claim(ref, a.id, 'market_buy', { listing }); if (prev !== undefined) return prev as Purchase;
+    const l = this.lists.get(listing); if (!l) throw new Error('no_listing'); if (l.status !== 'open') throw new Error('listing_closed');
+    if (l.seller === a.id) throw new Error('own_listing');
+    const c = this.copies.get(l.item)!; if (c.location !== 'listing' || c.owner !== l.seller) throw new Error('listing_closed');
+    const bb = this.start(a.id); this.start(l.seller); if (bb < l.price) throw new Error('no_coins');
+    const fee = Math.floor(l.price * this.settings.feePct / 100);
+    this.wallets.set(a.id, bb - l.price); this.wallets.set(l.seller, this.wallets.get(l.seller)! + l.price - fee);
+    this.ledger.push({ player: a.id, delta: -l.price, reason: 'purchase', balance: bb - l.price }, { player: l.seller, delta: l.price - fee, reason: 'sale', balance: this.wallets.get(l.seller)! });
+    c.owner = a.id; c.location = 'inventory'; l.status = 'sold';
+    this.hist.push({ copy: c.id, from: l.seller, to: a.id, kind: 'trade', price: l.price, at: new Date().toISOString(), ref });
+    this.log({ actorId: a.id, actorName: a.name, action: 'market_buy', reason: null, def: c.def, copy: c.id, player: l.seller, old: { owner: l.seller }, new: { owner: a.id, price: l.price, fee, listing }, ref });
+    const out = { item: c.id, price: l.price, fee, balance: bb - l.price }; this.done(ref, a.id, 'market_buy', { listing }, out); return out;
+  }
 }
 
 // The Pixeltown login (never Snowstorm's Supabase key). Without it (local runs) the in-memory registry is used.

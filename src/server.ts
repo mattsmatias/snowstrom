@@ -10,6 +10,7 @@ import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
 import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, clientProfile } from './game/accounts.js';
 import { banFor, banMinutes, bans, muted } from './game/mod.js';
 import { Social } from './rooms/social.js';
+import { Market } from './rooms/market.js';
 import { makeAula } from './rooms/pixel.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -19,7 +20,7 @@ let registry = 'starting', registryUrl: unknown = null;                       //
 const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
 void import('./db/items.js').then(m => { registryUrl = m.registryUrlShape(); }).catch(() => {});
 void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
-const VERSION = '2026-12-13.5';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-14.1';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
@@ -28,6 +29,7 @@ aula.saveMotto = (s, m) => { if (s.prof) { s.prof.save = { ...s.prof.save, pxMot
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 const social = new Social(online, muted);
+const market = new Market(online);
 let maint = false;   // maintenance break: only moderators get in
 void store.layoutGet('_maint').then(v => { maint = !!(v && (v as { on?: boolean }).on); if (maint) console.log('[maint] maintenance break is on'); }).catch(() => {});
 
@@ -74,6 +76,7 @@ wss.on('connection', (ws, req) => {
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
     if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => console.warn('[social]', e.message)); return; }
+    if (Market.owns(pk.h)) { await market.handle(s, pk); return; }
     if (pk.h === 'px_enter') { if (s.room && s.room !== (aula as unknown)) s.room.leave(s); aula.enter(s); return; }
     if (pk.h === 'px_sync') { if (s.room === (aula as unknown)) aula.sync(s); else { if (s.room) s.room.leave(s); aula.enter(s); } return; }   // ei huoneessa (pudonnut): takaisin sisään
     if (s.room && s.room === (aula as unknown)) s.room.handle(s, pk);   // only the Pixeltown room exists
