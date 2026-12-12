@@ -11,3 +11,7 @@ export function banFor(name: string, ip: string): Ban | null {
   return null;
 }
 export function banMinutes(b: Ban) { return b.until === -1 ? -1 : Math.ceil((b.until - Date.now()) / 60000); }
+
+// muted players (no private messages); set by moderators. The Snowstorm lobby that used to set it is gone: empty for now.
+export const mutes = new Map<string, number>();                 // lower-case name -> until (-1 = permanent)
+export function muted(name: string) { const u = mutes.get(name.toLowerCase()); if (u === undefined) return false; if (u !== -1 && u < Date.now()) { mutes.delete(name.toLowerCase()); return false; } return true; }

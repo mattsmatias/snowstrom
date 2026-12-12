@@ -13,7 +13,7 @@ function conn(): Promise<C> {
 }
 const ok = (name: string, cond: boolean, extra = '') => console.log((cond ? 'OK   ' : 'FAIL ') + name + (extra ? '  ' + extra : ''));
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function reg(n: string) { const c = await conn(); c.send({ h: 'acc_register', name: n, email: n + '@t.fi', pass: '123456', char: 'ruska' }); const a = await c.wait('auth_ok'); c.send({ h: 'room_enter', room: 'lobby' }); await c.wait('room'); return { c, a }; }
+async function reg(n: string) { const c = await conn(); c.send({ h: 'acc_register', name: n, email: n + '@t.fi', pass: '123456', char: 'ruska' }); const a = await c.wait('auth_ok'); c.send({ h: 'px_enter' }); await c.wait('px_room'); return { c, a }; }
 const lastP = (c: C) => c.msgs.filter(m => m.h === 'prof').pop()?.p;
 const O = await reg('Omistaja'), P = await reg('Pelaaja1');
 ok('new account is a player', O.a.user.mod === false && O.a.prof.rank === 1 && P.a.prof.rank === 1);
@@ -24,7 +24,6 @@ O.c.send({ h: 'mod_auth', key: 'testkey-123456789' }); ok('owner key: admin', (a
 ok('admin rank stored', lastP(O.c)?.rank === 3 && lastP(O.c)?.mod === true);
 O.c.send({ h: 'cmd', c: 'rank', who: 'pelaaja1', rank: 2 }); ok('admin makes a moderator', (await O.c.wait('notice')).key === 'rank_set_mod');
 ok('the player hears it', (await P.c.wait('notice')).key === 'rank_now_mod'); await sleep(300); ok('moderator rank', lastP(P.c)?.rank === 2 && lastP(P.c)?.mod === true);
-ok('others see the MOD flag', O.c.msgs.some(m => m.h === 'modflag' && m.id === P.a.user.id && m.mod === true));
 P.c.send({ h: 'cmd', c: 'rank', who: 'Omistaja', rank: 1 }); ok('moderator cannot give ranks', (await P.c.wait('notice')).key === 'no_rights');
 // a new account on the same device does not inherit anything
 const N2 = await reg('Uusi2'); ok('another new account is a player', N2.a.prof.rank === 1 && N2.a.user.mod === false);

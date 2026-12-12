@@ -1,66 +1,40 @@
-// Snowstorm Emulator: the game server. It serves only the client's WebSocket connection (/ws) and a health check;
-// the website (sign up, news, profiles) lives separately on Vercel and shares the same Supabase database.
+// Pixeltown game server (Fly app "snowstrom"). It serves only the client's WebSocket connection (/ws) and a health check.
+// The Snowstorm game (lobby, matches, parties, tournament, shop, weekly prizes) has been removed: Snowstorm is no longer
+// played. What stays: accounts and login, the Pixeltown room, friends and messages, reports, bans, maintenance,
+// restart and ranks.
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { Session, parsePacket, PROTOCOL, type User } from './net/session.js';
 import type { C2S } from './net/protocol.js';
-import { Lobby, CHARS } from './rooms/lobby.js';
 import { store, profileOf, memoryStore, type PlayerRow } from './db/store.js';
-import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, SAVE_PROTECTED, heroOwned, clientProfile, weekKey, buy } from './game/accounts.js';
-import { banFor, banMinutes, bans } from './game/mod.js';
-import * as Tour from './rooms/tour.js';
-import { Parties } from './rooms/party.js';
+import { hashPass, checkPass, newToken, tokenHash, SESSION_DAYS, NAME_RE, EMAIL_RE, STARTERS, clientProfile } from './game/accounts.js';
+import { banFor, banMinutes, bans, muted } from './game/mod.js';
 import { Social } from './rooms/social.js';
-import { payWeek, startWeekly, weekTestReset, lastWeekKey } from './game/weekly.js';
-import { srvInit } from './game/srvstats.js';
-import { Matchmaker } from './rooms/matches.js';
-import { loadArena } from './game/battle.js';
 import { makeAula } from './rooms/pixel.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-11.5';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-12.1';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
-const NAME = process.env.FLY_REGION ? `snowstorm-${process.env.FLY_REGION}` : 'snowstorm-local';
-const here = dirname(fileURLToPath(import.meta.url));
+const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
-const lobby = new Lobby(join(here, '..', 'data', 'lobby_grid.json'));
-loadArena('arena3', join(here, '..', 'data', 'arena3.json'));
-loadArena('arena5', join(here, '..', 'data', 'arena5.json'));
-const mm = new Matchmaker(s => lobby.enter(s), (s, door) => lobby.leave(s, door));
-lobby.profileChanged = s => sendProfile(s); mm.profileChanged = s => sendProfile(s);
 const aula = makeAula();   // Pikselihuone (Pixeltown): the public room
 aula.saveMotto = (s, m) => { if (s.prof) { s.prof.save = { ...s.prof.save, pxMotto: m }; saveSoon(s); } };
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
-const parties = new Parties(online, s => s.room === (lobby as unknown) && !mm.inQueue(s)); mm.parties = parties; mm.sessionOf = uid => online.get(uid);
-const social = new Social(online, n => lobby.muted(n));
+const social = new Social(online, muted);
 let maint = false;   // maintenance break: only moderators get in
 void store.layoutGet('_maint').then(v => { maint = !!(v && (v as { on?: boolean }).on); if (maint) console.log('[maint] maintenance break is on'); }).catch(() => {});
-startWeekly(online, s => sendProfile(s));
-srvInit(uid => online.get(uid));
-mm.beforeReward = payWeek;
-// Match Board: real queue numbers to everyone, when they change
-let boardKey = '';
-setInterval(() => { const c = mm.counts(), k = JSON.stringify(c); if (k === boardKey) return; boardKey = k; const m = JSON.stringify({ h: 'board', ...c }); for (const x of online.values()) if (x.ws.readyState === 1) x.ws.send(m); }, 2000);
-let guestId = 1_000_000_000;                 // guest ids never collide with database ids
 
 const http = createServer((req, res) => {
-  if (process.env.TEST_HOOKS && memoryStore && req.url?.startsWith('/test/week')) {   // local tests only: give players last week's points, then pay
-    const q = new URL(req.url, 'http://x').searchParams;
-    for (const part of (q.get('set') ?? '').split(',').filter(Boolean)) { const [id, sc] = part.split(':').map(Number); memoryStore.setWeek(id, lastWeekKey(), sc); }
-    weekTestReset(); void payWeek().then(() => { res.writeHead(200); res.end('ok'); }); return;
-  }
   if (process.env.TEST_HOOKS && req.url === '/test/dropall') {   // local tests only: every connection drops at once (network loss / server restart)
     for (const s of sessions) s.ws.terminate(); res.writeHead(200); res.end('ok'); return;
   }
   if (process.env.TEST_HOOKS && req.url === '/test/ghost') {   // local tests only: connections stop answering (half-dead sockets) — the server must not keep ghosts
     for (const s of sessions) { s.lastSeen = 0; } res.writeHead(200); res.end('ok'); return;
   }
-  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, lobby: lobby.count, pixel: aula.count, matches: mm.matches })); return; }
+  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, pixel: aula.count })); return; }
   res.writeHead(404); res.end();
 });
 
@@ -87,39 +61,24 @@ wss.on('connection', (ws, req) => {
     if (pk.h === 'ping') { s.send({ h: 'pong', t: pk.t }); return; }
     if (!s.user) { await authPacket(s, pk); return; }
     if (pk.h === 'acc_logout') { if (s.token) await store.sessionDel(tokenHash(s.token)).catch(() => {}); s.close('logged_out'); return; }
-    if (pk.h === 'buy') { await buyPacket(s, pk); return; }
-    if (pk.h === 'save') { if (s.prof) { const d: Record<string, unknown> = { ...pk.data }; for (const k of SAVE_PROTECTED) { delete d[k]; if (k in s.prof.save) d[k] = s.prof.save[k]; } s.prof.save = d; saveSoon(s); } return; }
-    if (pk.h === 'top') { const rows = await store.top(pk.kind, weekKey(), 50).catch(() => []); s.send({ h: 'top', kind: pk.kind, rows }); return; }
     if (pk.h === 'mod_auth') {
       // the owner's key: makes THIS account an admin, stored in the database (the key is not needed again)
       const ok = MOD_KEY.length >= 12 && pk.key === MOD_KEY;
-      if (ok) { await store.setRank(s.user.id, 3).catch(() => {}); s.user.mod = true; s.user.rank = 3; if (s.prof) { s.prof.mod = true; s.prof.rank = 3; } lobby.setMod(s.user.id); void store.modLog(s.user.name, 'admin_key', s.user.name, {}).catch(() => {}); console.log(`[mod] ${s.user.name} is now an admin`); void sendProfile(s); }
+      if (ok) { await store.setRank(s.user.id, 3).catch(() => {}); s.user.mod = true; s.user.rank = 3; if (s.prof) { s.prof.mod = true; s.prof.rank = 3; } void store.modLog(s.user.name, 'admin_key', s.user.name, {}).catch(() => {}); console.log(`[mod] ${s.user.name} is now an admin`); void sendProfile(s); }
       s.send({ h: 'notice', key: ok ? 'mod_ok' : MOD_KEY.length >= 12 ? 'mod_bad' : 'mod_off' });
       return;
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
-    if (pk.h === 'q_join') { mm.join(s, pk.mode); return; }
-    if (pk.h === 'q_leave') { mm.leaveQueue(s); return; }
     if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => console.warn('[social]', e.message)); return; }
-    if (pk.h === 'p_invite') { parties.invite(s, pk.to); return; }
-    if (pk.h === 'p_answer') { parties.answer(s, pk.from, pk.yes); return; }
-    if (pk.h === 'p_mode') { parties.setMode(s, pk.mode); return; }
-    if (pk.h === 'p_kick') { parties.kick(s, pk.who); return; }
-    if (pk.h === 'p_leave') { mm.leaveQueue(s); parties.leave(s); return; }
-    if (pk.h === 'p_get') { parties.refresh(s); return; }
-    if (pk.h === 't_get' || pk.h === 't_new') { if (!s.prof) return; s.send({ h: 't_state', t: Tour.view(pk.h === 't_new' ? Tour.renew(s) : Tour.get(s)) }); return; }
-    if (pk.h === 't_play') { if (!s.prof) return; mm.startTour(s); return; }
     if (pk.h === 'px_enter') { if (s.room && s.room !== (aula as unknown)) s.room.leave(s); aula.enter(s); return; }
     if (pk.h === 'px_sync') { if (s.room === (aula as unknown)) aula.sync(s); else { if (s.room) s.room.leave(s); aula.enter(s); } return; }   // ei huoneessa (pudonnut): takaisin sisään
-    if (pk.h === 'room_enter') { if (s.room) s.room.leave(s); lobby.enter(s, { x: pk.x, y: pk.y }); return; }
-    s.room?.handle(s, pk);
+    if (s.room && s.room === (aula as unknown)) s.room.handle(s, pk);   // only the Pixeltown room exists
   });
 
   ws.on('close', () => {
     sessions.delete(s);
-    if (s.room && 'drop' in s.room) (s.room as unknown as { drop(s: Session): void }).drop(s); else s.room?.leave(s);
-    mm.drop(s);
-    if (s.user && online.get(s.user.id) === s) { parties.leave(s, true); online.delete(s.user.id); social.loggedOut(s.user.id); }
+    s.room?.leave(s);
+    if (s.user && online.get(s.user.id) === s) { online.delete(s.user.id); social.loggedOut(s.user.id); }
   });
   ws.on('pong', () => { s.lastSeen = Date.now(); });
   ws.on('error', () => ws.terminate());
@@ -160,7 +119,7 @@ function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
       await store.setRank(t.id, rank);
       void store.modLog(s.user!.name, 'rank', t.name, { rank }).catch(() => {});
       const o = online.get(t.id);
-      if (o?.user) { o.user.rank = rank; if (o.prof) { o.prof.rank = rank; o.prof.mod = rank >= 2; } lobby.setMod(t.id, rank >= 2); if (o.user) o.user.mod = rank >= 2; void sendProfile(o); o.send({ h: 'notice', key: rank >= 2 ? 'rank_now_mod' : 'rank_now_player' }); }
+      if (o?.user) { o.user.rank = rank; if (o.prof) { o.prof.rank = rank; o.prof.mod = rank >= 2; } if (o.user) o.user.mod = rank >= 2; void sendProfile(o); o.send({ h: 'notice', key: rank >= 2 ? 'rank_now_mod' : 'rank_now_player' }); }
       s.send({ h: 'notice', key: rank >= 2 ? 'rank_set_mod' : 'rank_set_player' });
       console.log(`[rank] ${s.user!.name}: ${t.name} -> ${rank}`);
     })().catch(e => console.warn('[rank]', e.message));
@@ -179,7 +138,6 @@ function modCommand(s: Session, pk: Extract<C2S, { h: 'cmd' }>) {
     if (restartAt) { s.send({ h: 'notice', key: 'restart_running' }); return; }
     const sec = Math.round(pk.sec ?? 30);
     restartAt = Date.now() + sec * 1000;
-    mm.closed = true;   // no new matches start before the restart
     console.log(`[mod] ${s.user.name} restarts the server in ${sec} s`);
     for (const x of sessions) x.send({ h: 'restart_soon', inSec: sec, by: s.user.name });
     setTimeout(() => {
@@ -231,7 +189,7 @@ async function authPacket(s: Session, pk: C2S) {
     } else if (pk.h === 'login_guest' && ALLOW_GUESTS) {
       // local tests: a throwaway account in the memory store
       const n = (pk.name ?? '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 14) || 'Test' + Math.floor(Math.random() * 1e4);
-      row = (await store.byEmail(n.toLowerCase() + '@test.local')) ?? await store.create({ name: (await store.nameTaken(n)) ? n + Math.floor(Math.random() * 99) : n, email: n.toLowerCase() + '@test.local', passHash: 'x', char: pk.char && CHARS.includes(pk.char) ? pk.char : 'ruska' });
+      row = (await store.byEmail(n.toLowerCase() + '@test.local')) ?? await store.create({ name: (await store.nameTaken(n)) ? n + Math.floor(Math.random() * 99) : n, email: n.toLowerCase() + '@test.local', passHash: 'x', char: 'ruska' });
       if (MOD_KEY.length >= 12 && pk.modKey === MOD_KEY) memoryStore?.setMod(row.id);
       row = await store.byId(row.id);
     } else { s.send({ h: 'auth_fail', why: 'login_needed' }); return; }
@@ -241,32 +199,21 @@ async function authPacket(s: Session, pk: C2S) {
   if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => s.ws.close(4002, 'banned'), 200); return; }
   if (maint && !row.mod) { s.send({ h: 'kicked', why: 'maint' }); s.send({ h: 'auth_fail', why: 'maintenance' }); setTimeout(() => s.ws.close(4004, 'maintenance'), 300); return; }
   if (!token && pk.h !== 'login_guest') { token = newToken(); await store.sessionAdd(tokenHash(token), row.id, SESSION_DAYS).catch(() => {}); }
-  const old = online.get(row.id); if (old && old !== s) { if (old.room && 'drop' in old.room) (old.room as unknown as { drop(s: Session): void }).drop(old); else old.room?.leave(old); mm.drop(old); old.close('Logged in somewhere else'); }
+  const old = online.get(row.id); if (old && old !== s) { old.room?.leave(old); old.close('Logged in somewhere else'); }
   const prof = profileOf(row);
   s.prof = prof; s.token = token;
   s.user = { id: row.id, name: row.name, char: row.char, skin: prof.skins[row.char] ?? 'perus', crowns: row.crowns, mod: row.mod, guest: false, rank: row.rank };
   online.set(row.id, s); void store.seen(row.id).catch(() => {});
   s.send({ h: 'auth_ok', user: { id: row.id, name: row.name, char: row.char, skin: s.user.skin, crowns: row.crowns, mod: row.mod }, prof: clientProfile(prof), save: prof.save, token: token || undefined });
-  if (!mm.rejoin(s)) s.send({ h: 'm_none' });
-  s.send({ h: 'board', ...mm.counts() });
-  void social.loggedIn(s);   // back into a match I dropped out of, or: no match running for me
+  void social.loggedIn(s);
   if (restartAt > Date.now()) s.send({ h: 'restart_soon', inSec: Math.ceil((restartAt - Date.now()) / 1000), by: '' });
 }
 /** the server's values after a change: crowns, heroes, effects, … */
 export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = r.mod; s.user.rank = r.rank; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
-async function buyPacket(s: Session, pk: Extract<C2S, { h: 'buy' }>) {
-  if (!s.user || !s.prof) return;
-  const r = await store.byId(s.user.id); if (!r) return;
-  const res = await buy(r, pk.kind, pk.id, s.user.id + ':' + pk.ref);
-  if (!res.ok) s.send({ h: 'notice', key: 'buy_' + res.why });
-  await sendProfile(s);
-}
 const saveTimers = new WeakMap<Session, NodeJS.Timeout>();
 function saveSoon(s: Session) { if (saveTimers.has(s)) return; saveTimers.set(s, setTimeout(() => { saveTimers.delete(s); if (s.user && s.prof) void store.setSave(s.user.id, s.prof.save).catch(e => console.warn('[save]', e.message)); }, 3000)); }
-export { heroOwned };
 
-// bans and the lobby layout survive restarts (database)
+// bans survive restarts (database)
 void store.bans().then(list => { for (const b of list) if (b.name) bans.set(b.name.toLowerCase(), { until: b.until ? Date.parse(b.until) : -1, ip: b.ip ?? '' }); }).catch(e => console.warn('[bans]', e.message));
-void store.layoutGet('lobby').then(L => { if (L) { lobby.layout = L as never; lobby.layoutSet = true; } }).catch(() => {});
 
-http.listen(PORT, () => console.log(`[snowstorm] ${NAME} on :${PORT}  db=${store.kind}  guests=${ALLOW_GUESTS ? 'on' : 'off'}`));
+http.listen(PORT, () => console.log(`[pixeltown] ${NAME} on :${PORT}  db=${store.kind}  guests=${ALLOW_GUESTS ? 'on' : 'off'}`));

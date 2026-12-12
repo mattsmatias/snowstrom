@@ -38,11 +38,4 @@ B2.send({ h: 'f_list' }); ok('read after opening', (await B2.wait('f_list')).lis
 B2.send({ h: 'f_del', id: A.id }); await sleep(200); ok('remove friend', last(A.c, 'f_list').list.length === 0);
 // report
 C.c.send({ h: 'report', who: 'Ystava1', reason: 'Bad chat messages' }); await sleep(100); ok('report accepted', true);
-// weekly prizes
-const r = await fetch(URL.replace('ws://', 'http://').replace('/ws', '') + `/test/week?set=${A.id}:900,${B.id}:500,${C.id}:700`); await r.text();
-const wa = await A.c.wait('week_prize', 3000); const wc = await C.c.wait('week_prize', 3000);
-ok('weekly prizes 1st and 2nd', wa.place === 1 && wa.crowns === 10 && wc.place === 2 && wc.crowns === 6);
-await sleep(400); ok('crowns + server counter', last(A.c, 'prof').p.crowns === 80 && last(A.c, 'prof').p.srv.weekWins === 1, JSON.stringify(last(A.c, 'prof').p.srv));
-const r2 = await fetch(URL.replace('ws://', 'http://').replace('/ws', '') + `/test/week`); await r2.text(); await sleep(300);
-ok('paid only once', A.c.msgs.filter(m => m.h === 'week_prize').length === 1);
 process.exit(0);
