@@ -264,7 +264,11 @@ export async function registryCheck(): Promise<string> {
 function registryErr(code: string, msg: string) {
   if (code === '28P01' || /password authentication/i.test(msg)) return 'password';
   if (code === '28000' || /tenant or user not found|no pg_hba/i.test(msg)) return 'user';
-  if (/certificate|self.signed|SSL|TLS|hostname/i.test(msg)) return 'tls';
+  if (/Hostname\/IP does not match|altnames/i.test(msg)) return 'tls_host';
+  if (/self.signed|local issuer|unable to verify|certificate chain/i.test(msg)) return 'tls_chain';
+  if (/PEM|no start line|bad base64|asn1|wrong tag/i.test(msg)) return 'tls_pem';
+  if (/does not support SSL|server does not support/i.test(msg)) return 'tls_off';
+  if (/certificate|SSL|TLS/i.test(msg)) return 'tls';
   if (code === '42501') return 'permission';
   if (code === '3F000' || code === '42P01') return 'schema';
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|timeout/i.test(msg)) return 'connect';

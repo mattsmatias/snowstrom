@@ -18,7 +18,7 @@ const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()
 let registry = 'starting';                       // Rare Market registry connection: off | ok | error:<code> (no secrets)
 const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
 void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
-const VERSION = '2026-12-13.2';                // shown in /health: tells which server code is running
+const VERSION = '2026-12-13.3';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
