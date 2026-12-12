@@ -2,6 +2,10 @@
 
 Status: built and tested on branch `rare-market-v2` (on top of the Pixeltown-only server; the old branch `rare-market`
 is kept as a restore point). **Not applied to the production database. Not merged to main.**
+Owner decision 2026-12-12: no separate staging project — everything lives in the one Pixeltown database. 008–009 are
+run there directly (they only add an empty schema `pixel` and a password-less login `pixel_server`). Verified on a local
+PostgreSQL 17 with the same chain 001–009 (registry 191, backup 14, TLS 18, local staging rehearsal 3 rounds), not on a
+separate Supabase staging project.
 No collectibles are released. No coins are given to anyone. No trading.
 
 ## What exists
