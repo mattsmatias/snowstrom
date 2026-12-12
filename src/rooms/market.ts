@@ -11,7 +11,7 @@ let mod: Promise<Mod> | null = null;
 const reg = () => (mod ??= import('../db/items.js'));
 
 const REF = /^[A-Za-z0-9_-]{8,64}$/;
-const PERM_LIST: Perm[] = ['item_define', 'item_release', 'item_issue', 'item_transfer', 'item_remove', 'audit_read', 'staff_admin'];
+const PERM_LIST: Perm[] = ['item_define', 'item_release', 'item_issue', 'item_transfer', 'item_remove', 'audit_read', 'staff_admin', 'market_review'];
 const okInt = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 const okStr = (v: unknown, lo: number, hi: number) => typeof v === 'string' && v.trim().length >= lo && v.length <= hi;
 
@@ -34,7 +34,8 @@ export class Market {
     const [coins, owned, perms, eco, defs, lists] = await Promise.all([it.coins(a), it.owned(a.id), it.perms(a.id), it.economy(), this.defMap(it), it.listings()]);
     const mine = new Map(lists.filter(l => l.seller === a.id).map(l => [l.item, l]));
     const pi = await this.priceInfo(it, owned.map(c => c.def));
-    s.send({ h: 'mk_me', coins, perms, eco, items: owned.map(c => ({ id: c.id, serial: c.serial, location: c.location, listing: mine.get(c.id)?.id ?? null, price: mine.get(c.id)?.price ?? null, ...this.card(defs.get(c.def), c.def), ...pi.get(c.def) })) } as any);
+    const values = await this.brief(it, owned.map(c => c.def));
+    s.send({ h: 'mk_me', coins, perms, eco, values, items: owned.map(c => ({ id: c.id, serial: c.serial, location: c.location, listing: mine.get(c.id)?.id ?? null, price: mine.get(c.id)?.price ?? null, ...this.card(defs.get(c.def), c.def), ...pi.get(c.def) })) } as any);
   }
 
   async list(s: Session) {
@@ -42,7 +43,8 @@ export class Market {
     const [lists, defs] = await Promise.all([it.listings(), this.defMap(it)]);
     const names = new Map<number, string>();
     for (const id of new Set(lists.map(l => l.seller))) names.set(id, (await store.byId(id))?.name ?? '?');
-    s.send({ h: 'mk_list', list: lists.map(l => ({ id: l.id, item: l.item, serial: l.serial, price: l.price, seller: names.get(l.seller), mine: l.seller === s.user!.id, ...this.card(defs.get(l.def), l.def) })) } as any);
+    const values = await this.brief(it, lists.map(l => l.def));
+    s.send({ h: 'mk_list', values, list: lists.map(l => ({ id: l.id, item: l.item, serial: l.serial, price: l.price, seller: names.get(l.seller), mine: l.seller === s.user!.id, ...this.card(defs.get(l.def), l.def) })) } as any);
   }
 
   async admin(s: Session) {
@@ -53,7 +55,16 @@ export class Market {
     let audit: unknown[] | null = null;
     if (perms.includes('audit_read')) audit = (await it.auditRead(a, 60)).map(r => ({ at: r.at, who: r.actorName, action: r.action, reason: r.reason, def: r.def, copy: r.copy, player: r.player, new: r.new }));
     const st = new Map(stats.map(x => [x.def, x]));
-    s.send({ h: 'adm_data', perms, audit, defs: defs.map(d => ({ ...d, circulating: st.get(d.id)?.circulating ?? null, owners: st.get(d.id)?.owners ?? null, onSale: st.get(d.id)?.onSale ?? null })) } as any);
+    let flags: unknown[] | null = null;
+    let trades: unknown[] | null = null;
+    if (perms.includes('market_review') || perms.includes('audit_read')) {
+      flags = await it.flags(a, 40).catch(() => null);
+      const tr = await it.recentTrades(30), names = new Map<number, string>(), dm = new Map(defs.map(d => [d.id, d.name]));
+      for (const id of new Set(tr.flatMap(t => [t.seller, t.buyer]))) names.set(id, (await store.byId(id))?.name ?? '?');
+      trades = tr.map(t => ({ listing: t.listing, name: dm.get(t.def) ?? t.def, serial: t.serial, price: t.price, at: t.at, seller: names.get(t.seller), buyer: names.get(t.buyer) }));
+      if (flags) flags = (flags as any[]).map(f => ({ ...f, name: dm.get(f.def) ?? f.def }));
+    }
+    s.send({ h: 'adm_data', perms, audit, flags, trades, defs: defs.map(d => ({ ...d, circulating: st.get(d.id)?.circulating ?? null, owners: st.get(d.id)?.owners ?? null, onSale: st.get(d.id)?.onSale ?? null })) } as any);
   }
 
   /** the market changed: every open market window refreshes (clients ask again; nothing private is sent) */
@@ -65,6 +76,8 @@ export class Market {
       out.set(d, { last: sales[0]?.price ?? null, low: open.length ? Math.min(...open) : null, sales: sales.length }); }
     return out;
   }
+  /** short market values (value, status, 30 d change, small curve) for the types shown; never blocks the window */
+  private async brief(it: ItemStore, defs: string[]) { try { return await it.valueBrief([...new Set(defs)]); } catch (e: any) { console.warn('[market] value', String(e?.message ?? e).slice(0, 160)); return {}; } }
   private ok(s: Session, op: string, extra: Record<string, unknown> = {}) { s.send({ h: 'mk_ok', op, ...extra } as any); }
   private bad(s: Session, op: string, code: string) { s.send({ h: 'mk_err', op, code } as any); }
 
@@ -123,7 +136,8 @@ export class Market {
         const names = new Map<number, string>();
         for (const id of new Set([c.owner, ...hist.flatMap(h => [h.from, h.to]).filter((x): x is number => x != null)])) names.set(id, (await store.byId(id))?.name ?? '?');
         const listing = (await it.listings()).find(l => l.item === c.id);
-        s.send({ h: 'mk_item', item: { id: c.id, serial: c.serial, location: c.location, owner: names.get(c.owner), listing: listing?.id ?? null, price: listing?.price ?? null, ...this.card(d ?? undefined, c.def) },
+        const value = await it.value(c.def).catch((e: any) => { console.warn('[market] value', String(e?.message ?? e).slice(0, 160)); return null; });
+        s.send({ h: 'mk_item', value, item: { id: c.id, serial: c.serial, location: c.location, owner: names.get(c.owner), listing: listing?.id ?? null, price: listing?.price ?? null, ...this.card(d ?? undefined, c.def) },
           market: pi.get(c.def), hist: hist.map(h => ({ kind: h.kind, from: h.from == null ? null : names.get(h.from), to: h.to == null ? null : names.get(h.to), price: h.price, at: h.at })).reverse() } as any);
         return;
       }
@@ -132,6 +146,7 @@ export class Market {
         const { it, a } = await this.ctx(s);
         const before = (await it.listings()).find(l => l.id === pk.listing);
         const r = await it.buy(a, pk.listing, pk.ref, okInt(pk.price, 1, 1e7) ? pk.price : undefined);
+        if (before) await it.value(before.def).catch(() => null);   // the value follows the trade at once (recorded on the server)
         this.ok(s, op, { price: r.price, coins: r.balance }); this.dirty(); await this.me(s);
         if (before) {   // the seller hears about it (if online) and sees the new balance
           const seller = this.online.get(before.seller);
@@ -148,8 +163,13 @@ export class Market {
       }
       // ---------------- admin (each needs its permission and a reason; the registry checks both) ----------------
       case 'adm_get': return this.admin(s);
-      case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': if (!okStr(pk.reason, 3, 200)) throw new Error('reason_required');
+      case 'adm_grant': case 'adm_define': case 'adm_release': case 'adm_issue': case 'adm_remove': case 'adm_flag': if (!okStr(pk.reason, 3, 200)) throw new Error('reason_required');
         if (op !== 'adm_define' && op !== 'adm_release' && String(pk.reason).trim().length < 10) throw new Error('reason_too_short');
+    }
+    if (op === 'adm_flag') {   // a finished trade marked as a test or manipulation: kept in the books, left out of the value
+      if (!okInt(pk.listing, 1, 1e12) || !['test', 'manipulation'].includes(pk.kind)) throw new Error('no_listing');
+      const { it, a } = await this.ctx(s); const changed = await it.flagTrade(a, String(pk.reason), pk.listing, pk.kind);
+      this.ok(s, op, { changed }); this.dirty(); await this.admin(s); return;
     }
     switch (op) {
       case 'adm_grant': {

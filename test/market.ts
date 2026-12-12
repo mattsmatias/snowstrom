@@ -25,7 +25,7 @@ void res;
 const M = await reg('Admin' + tag), A = await reg('Aada' + tag), B = await reg('Bert' + tag);
 // guests and strangers
 M.c.send({ h: 'mk_me' }); const mm = await M.c.wait('mk_me');
-ok('admin gets coins and all permissions', mm.coins === 100 && mm.perms.length === 7 && mm.eco.feePct === 5, JSON.stringify(mm.perms));
+ok('admin gets coins and all permissions', mm.coins === 100 && mm.perms.length === 8 && mm.eco.feePct === 5, JSON.stringify(mm.perms));
 A.c.send({ h: 'mk_me' }); const am = await A.c.wait('mk_me'); ok('player: 100 coins, no items, no permissions', am.coins === 100 && am.items.length === 0 && am.perms.length === 0);
 A.c.send({ h: 'adm_get' }); ok('player cannot open the admin tool', (await A.c.wait('mk_err')).code === 'no_permission');
 let r = await ask(A.c, { h: 'adm_define', id: 'kissapatsas_x', name: 'X', rarity: 'rare', reason: 'hack' }); ok('player cannot define items', !r.ok && r.code === 'no_permission', r.code);
@@ -89,4 +89,34 @@ r = await ask(A.c, { h: 'adm_issue', def: 'kissapatsas_kulta' + tag, to: 'Aada' 
 // bad shapes
 r = await ask(A.c, { h: 'mk_sell', item: 1, price: -5, ref: ref() }); ok('negative price refused', !r.ok);
 r = await ask(A.c, { h: 'mk_buy', listing: 1, ref: 'short' }); ok('bad ref refused', !r.ok);
+// market value (013): from finished accepted trades only, recalculated on the server
+{
+  const D = 'arvo' + tag;
+  r = await ask(M.c, { h: 'adm_define', id: D, name: 'Arvopatsas', rarity: 'rare', reason: 'arvotesti' }); r = await ask(M.c, { h: 'adm_release', id: D, reason: 'arvotesti' });
+  const listings: number[] = [];
+  const deal = async (S: typeof M, sn: string, Bc: typeof M, price: number) => {
+    const x = await ask(M.c, { h: 'adm_issue', def: D, to: sn, reason: 'arvotestin esinejako', ref: ref() });
+    const y = await ask(S.c, { h: 'mk_sell', item: x.m.id, price, ref: ref() }); listings.push(y.m.listing);
+    const z = await ask(Bc.c, { h: 'mk_buy', listing: y.m.listing, price, ref: ref() }); return { item: x.m.id, ok: z.ok };
+  };
+  const first = await deal(M, 'Admin' + tag, A, 2);
+  A.c.send({ h: 'mk_item', item: first.item }); let c1 = await A.c.wait('mk_item');
+  ok('value card: 1 trade = not enough data, no invented value', c1.value.status === 'insufficient' && c1.value.value === null && c1.value.trades === 1 && c1.value.minTrades === 5, JSON.stringify(c1.value).slice(0, 200));
+  await deal(M, 'Admin' + tag, B, 3); await deal(A, 'Aada' + tag, B, 4); await deal(M, 'Admin' + tag, A, 5); const last = await deal(A, 'Aada' + tag, B, 6);
+  ok('five trades went through', last.ok);
+  A.c.msgs.forEach(m => m._used = 1); A.c.send({ h: 'mk_item', item: last.item }); c1 = await A.c.wait('mk_item');
+  ok('value card: median 4 from 5 trades / 3 pairs', c1.value.status === 'ok' && c1.value.value === 4 && c1.value.pairs === 3 && c1.value.lastPrice === 6 && c1.value.high === 6 && c1.value.count === 5, JSON.stringify(c1.value).slice(0, 240));
+  const x = await ask(M.c, { h: 'adm_issue', def: D, to: 'Admin' + tag, reason: 'arvotestin esinejako', ref: ref() });
+  await ask(M.c, { h: 'mk_sell', item: x.m.id, price: 500, ref: ref() });
+  B.c.msgs.forEach(m => m._used = 1); B.c.send({ h: 'mk_list' }); const ml = await B.c.wait('mk_list');
+  ok('market list carries the type value (not the asking price)', ml.values[D] && ml.values[D].value === 4 && ml.values[D].status === 'ok', JSON.stringify(ml.values[D]));
+  r = await ask(A.c, { h: 'adm_flag', listing: listings[0], kind: 'test', reason: 'testikauppa ennen julkaisua' }); ok('player without market_review cannot mark trades', !r.ok && r.code === 'no_permission', r.code);
+  r = await ask(M.c, { h: 'adm_flag', listing: listings[0], kind: 'test', reason: 'testikauppa ennen julkaisua' }); ok('staff marks a test trade', r.ok, r.code);
+  const ad = await M.c.wait('adm_data', 5000, m => Array.isArray(m.flags) && m.flags.length > 0);
+  ok('admin sees flags and recent trades', ad.flags.some((f: any) => f.kind === 'test') && ad.trades.length >= 5);
+  A.c.msgs.forEach(m => m._used = 1); A.c.send({ h: 'mk_item', item: last.item }); c1 = await A.c.wait('mk_item');
+  ok('test trade left out: 4 trades, last value kept as stale', c1.value.status === 'stale' && c1.value.value === 4 && c1.value.trades === 4 && c1.value.excluded === 1, JSON.stringify(c1.value).slice(0, 200));
+  M.c.send({ h: 'mk_item', item: x.m.id }); const own = await M.c.wait('mk_item');
+  ok('asking price 500 is the cheapest ask, not the value', own.value.lowAsk === 500 && own.value.value === 4);
+}
 console.log(`market: ${n - fails}/${n} ok`); process.exit(fails ? 1 : 0);
