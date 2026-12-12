@@ -15,7 +15,10 @@ import { makeAula } from './rooms/pixel.js';
 const PORT = Number(process.env.PORT ?? 8080);
 const ALLOW_GUESTS = process.env.ALLOW_GUESTS === '1' && store.kind === 'memory';   // guests only in local tests: real players need an account
 const ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean); // e.g. https://snowstorm.vercel.app
-const VERSION = '2026-12-13.1';                // shown in /health: tells which server code is running
+let registry = 'starting';                       // Rare Market registry connection: off | ok | error:<code> (no secrets)
+const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
+void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
+const VERSION = '2026-12-13.2';                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
@@ -34,7 +37,7 @@ const http = createServer((req, res) => {
   if (process.env.TEST_HOOKS && req.url === '/test/ghost') {   // local tests only: connections stop answering (half-dead sockets) — the server must not keep ghosts
     for (const s of sessions) { s.lastSeen = 0; } res.writeHead(200); res.end('ok'); return;
   }
-  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, pixel: aula.count })); return; }
+  if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, ver: VERSION, mods: MOD_KEY.length >= 12, online: online.size, pixel: aula.count, registry })); return; }
   res.writeHead(404); res.end();
 });
 
