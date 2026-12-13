@@ -17,7 +17,11 @@ const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTOR
 export const SKINS = ['neulepaita', 'talvitakki', 'nahkatakki'];
 /** vaatekaapin oma hahmo: 'pd:<ihonväri 0–7>[.<paikka>=<vaate>…]'; vaatteet lisätään tähän, kun niiden kuvat ovat pelissä (sama lista kuin pelin ISO.PD.items) */
 export const PD_ITEMS: Record<'hair' | 'head' | 'top' | 'bottom' | 'shoes', string[]> = {
-  hair: ['sotkuinen_tukka'], head: ['valkoiset_aurinkolasit'], top: ['valkoinen_toppatakki'], bottom: ['valkoiset_cargohousut'], shoes: ['valkoiset_tennarit']
+  hair: ['sotkuinen_tukka', 'vaalea_tukka'],
+  head: ['valkoiset_aurinkolasit'],
+  top: ['valkoinen_toppatakki', 'valkoinen_tpaita', 'sininen_urheilupaita', 'liekki_tpaita', 'liekkicollege', 'raidallinen_neule', 'musta_kuviopaita', 'musta_pitka_paita', 'punainen_collegetakki'],
+  bottom: ['valkoiset_cargohousut'],
+  shoes: ['valkoiset_tennarit']
 };
 const PD_TONES = 8;
 export function lookOk(v: unknown): v is string {
