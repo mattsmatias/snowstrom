@@ -146,7 +146,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
     // bug log: game's own error reports (bounded strings) and staff reading / marking
     case 'bug_report': {
-      if (!['js', 'promise', 'resource', 'server', 'ui'].includes(o.kind) || !str(o.msg, 300)) return null;
+      if (!['js', 'promise', 'resource', 'server', 'ui', 'net', 'perf'].includes(o.kind) || !str(o.msg, 300)) return null;
       const out: any = { h: 'bug_report', kind: o.kind, msg: o.msg };
       for (const [k, n] of [['detail', 2000], ['page', 200], ['client', 200], ['room', 40]] as [string, number][]) { const v = o[k]; if (v === undefined || v === null) continue; if (typeof v !== 'string' || v.length > n) return null; out[k] = v; }
       return out;

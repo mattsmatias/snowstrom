@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto';
 import { items, PgItems, errCode } from './items.js';
 import { store } from './store.js';
 
-export type BugKind = 'js' | 'promise' | 'resource' | 'server' | 'ui';
-export const BUG_KINDS: BugKind[] = ['js', 'promise', 'resource', 'server', 'ui'];
+export type BugKind = 'js' | 'promise' | 'resource' | 'server' | 'ui' | 'net' | 'perf';
+export const BUG_KINDS: BugKind[] = ['js', 'promise', 'resource', 'server', 'ui', 'net', 'perf'];
+/** same rule as pixel.bug_report (015): connection and speed reports group by message alone */
+export const bugPrint = (b: BugIn) => createHash('md5').update(b.kind + '|' + b.message.trim() + (b.kind === 'net' || b.kind === 'perf' ? '' : '|' + (b.detail ?? '').slice(0, 300))).digest('hex');
 export interface BugIn { kind: BugKind; message: string; detail?: string | null; page?: string | null; client?: string | null; room?: string | null }
 export interface BugRow { id: number; firstAt: string; lastAt: string; kind: BugKind; message: string; detail: string | null; page: string | null; client: string | null; room: string | null;
   player: string | null; players: number; count: number; status: 'new' | 'seen' | 'fixed'; statusBy: string | null; statusAt: string | null }
@@ -36,10 +38,10 @@ export class MemoryBugs implements BugStore {
   private async can(actor: number) { const p = await this.perms(actor); if (!p.includes('audit_read') && !p.includes('staff_admin')) throw new Error('no_permission'); }
   async report(player: number | null, b: BugIn) {
     if (!BUG_KINDS.includes(b.kind) || !b.message?.trim()) throw new Error('bad_def');
-    const fp = createHash('md5').update(b.kind + '|' + b.message + '|' + (b.detail ?? '').slice(0, 300)).digest('hex'), now = new Date().toISOString();
+    const fp = bugPrint(b), now = new Date().toISOString();
     const n = player == null ? null : await this.name(player);
     const r = this.rows.find(x => x.fp === fp && x.status !== 'fixed');
-    if (r) { r.count++; r.lastAt = now; if (r.status !== 'seen') r.status = 'new'; if (player != null && player !== r.playerId) r.players++; if (player != null) { r.playerId = player; r.player = n; } return { id: r.id, new: false }; }
+    if (r) { r.count++; r.lastAt = now; if (b.detail) r.detail = b.detail.slice(0, 2000); if (r.status !== 'seen') r.status = 'new'; if (player != null && player !== r.playerId) r.players++; if (player != null) { r.playerId = player; r.player = n; } return { id: r.id, new: false }; }
     const row = { id: ++this.seq, firstAt: now, lastAt: now, kind: b.kind, message: b.message.trim().slice(0, 300), detail: b.detail?.slice(0, 2000) ?? null, page: b.page?.slice(0, 200) ?? null,
       client: b.client?.slice(0, 200) ?? null, room: b.room?.slice(0, 40) ?? null, player: n, playerId: player, players: 1, count: 1, status: 'new' as const, statusBy: null, statusAt: null, fp };
     this.rows.push(row); return { id: row.id, new: true };

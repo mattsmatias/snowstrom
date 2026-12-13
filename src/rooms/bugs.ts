@@ -20,8 +20,16 @@ export class Bugs {
     for (const o of this.online.values()) if (o.user && !o.user.guest && await this.staff(o.user.id).catch(() => false)) o.send({ h: 'bug_new', id: row.id, kind: b.kind, message: b.message } as any);
   }
   /** the server's own failures (no player) */
+  private static seen = new Map<string, number>();
   static server(message: string, detail?: string) {
     const b = Bugs.self; if (!b) return;
+    // the same server failure at most once a minute, and at most 60 different ones an hour (a broken loop or a hostile
+    // client must not fill the log); the database counts the rest as repeats anyway
+    const now = Date.now(), last = Bugs.seen.get(message);
+    if (last && now - last < 60000) return;
+    for (const [k, t] of Bugs.seen) if (now - t > 3600000) Bugs.seen.delete(k);
+    if (!last && Bugs.seen.size >= 60) return;
+    Bugs.seen.set(message, now);
     const bug: BugIn = { kind: 'server', message: message.slice(0, 300), detail: detail?.slice(0, 2000) ?? null, page: null, client: 'server', room: null };
     void reg().then(m => m.bugs.report(null, bug)).then(r => { if (r.new) void b.tellStaff(r, bug); }).catch(() => {});
   }

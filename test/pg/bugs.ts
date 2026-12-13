@@ -43,6 +43,15 @@ try {
   ok(await code(pool.query('select * from pixel.bug_reports')) !== '', 'taulu ei suoraan luettavissa');
   ok(await code(pool.query('delete from pixel.bug_reports')) !== '', 'ei poistoa');
   ok(await code(q('delete from pixel.bug_reports')) !== '', 'ei poistoa omistajallakaan');
+  // 015: yhteys ja nopeus, sama viesti yhdeksi riviksi vaikka tiedot vaihtelevat
+  const n1 = await B.report(2, { kind: 'net', message: 'Pitkä yhteyskatko (palvelin ei vastannut)', detail: 'kesto 20 s' });
+  const n2 = await B.report(3, { kind: 'net', message: 'Pitkä yhteyskatko (palvelin ei vastannut)', detail: 'kesto 45 s' });
+  ok(n1.new && !n2.new && n1.id === n2.id, 'net: sama viesti yhdeksi riviksi');
+  const nr = (await B.list(1, true)).find(x => x.id === n1.id)!;
+  ok(nr.count === 2 && nr.players === 2 && nr.detail === 'kesto 45 s', 'net: viimeisin tieto talteen');
+  ok((await B.report(2, { kind: 'perf', message: 'Peli pyörii hitaasti', detail: '8 fps' })).new, 'perf hyväksytään');
+  const j1 = await B.report(2, { kind: 'js', message: 'E', detail: 'a' }), j2 = await B.report(2, { kind: 'js', message: 'E', detail: 'b' });
+  ok(j1.id !== j2.id, 'js: eri pino = eri rivi (ennallaan)');
   await pool.end();
 } finally { await own.end(); await srv.stop(); }
 console.log(`${pass} ok, ${fail} fail`); process.exit(fail ? 1 : 0);

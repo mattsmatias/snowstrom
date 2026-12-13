@@ -21,7 +21,7 @@ let registry = 'starting', registryUrl: unknown = null;                       //
 const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
 void import('./db/items.js').then(m => { registryUrl = m.registryUrlShape(); }).catch(() => {});
 void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
-const VERSION = '2026-12-13.b20';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
+const VERSION = '2026-12-13.b21';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
@@ -59,8 +59,8 @@ wss.on('connection', (ws, req) => {
     s.lastSeen = Date.now();
     if (isBinary) return;
     if (!s.spend()) return;                       // flooding: drop
-    const pk = parsePacket(data.toString());
-    if (!pk) return;
+    const raw = data.toString(), pk = parsePacket(raw);
+    if (!pk) { if (s.user && !s.user.guest) rejected(raw); return; }
     if (!s.helloOk) {
       if (pk.h !== 'hello') return;
       if (pk.v !== PROTOCOL) { s.close('Please refresh the game: a new version is out'); return; }
@@ -77,12 +77,12 @@ wss.on('connection', (ws, req) => {
       return;
     }
     if (pk.h === 'cmd') { modCommand(s, pk); return; }
-    if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => console.warn('[social]', e.message)); return; }
+    if (pk.h.startsWith('f_') || pk.h.startsWith('dm_') || pk.h === 'report' || pk.h === 'pub') { await social.handle(s, pk).catch(e => { console.warn('[social]', e.message); Bugs.server('social ' + pk.h + ': ' + String(e.message).slice(0, 200), String(e.stack ?? '').slice(0, 1500)); }); return; }
     if (Bugs.owns(pk.h)) { await bugsLog.handle(s, pk); return; }
     if (Market.owns(pk.h)) { await market.handle(s, pk); return; }
     if (pk.h === 'px_enter') { if (s.room && s.room !== (aula as unknown)) s.room.leave(s); aula.enter(s); return; }
     if (pk.h === 'px_sync') { if (s.room === (aula as unknown)) aula.sync(s); else { if (s.room) s.room.leave(s); aula.enter(s); } return; }   // ei huoneessa (pudonnut): takaisin sisään
-    if (s.room && s.room === (aula as unknown)) s.room.handle(s, pk);   // only the Pixeltown room exists
+    if (s.room && s.room === (aula as unknown)) { try { await s.room.handle(s, pk); } catch (e: any) { console.warn('[room]', pk.h, e?.message); Bugs.server('huone ' + pk.h + ': ' + String(e?.message ?? e).slice(0, 200), String(e?.stack ?? '').slice(0, 1500)); } }   // only the Pixeltown room exists
   });
 
   ws.on('close', () => {
@@ -165,6 +165,12 @@ setInterval(() => { const dead = Date.now() - 35_000; for (const s of sessions) 
 
 // on deploy Fly sends SIGINT/SIGTERM: tell clients first, they show "server restarting" and reconnect
 let stopping = false;
+// a logged-in player's game sent something the server does not accept: usually an old game version or a bug in the game
+function rejected(raw: string) {
+  let h = 'tuntematon'; try { const o = JSON.parse(raw); if (typeof o?.h === 'string' && /^[a-z_]{1,24}$/.test(o.h)) h = o.h; } catch { h = 'ei JSON'; }
+  if (h === 'ping') return;
+  Bugs.server('Palvelin hylkäsi pelin viestin: ' + h, 'pituus ' + raw.length + ' merkkiä');
+}
 // unexpected server errors go to the bug log (and the process keeps serving)
 process.on('unhandledRejection', e => { console.warn('[unhandled]', String((e as any)?.message ?? e).slice(0, 200)); Bugs.server('unhandled: ' + String((e as any)?.message ?? e).slice(0, 250), String((e as any)?.stack ?? '').slice(0, 1500)); });
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
@@ -205,7 +211,7 @@ async function authPacket(s: Session, pk: C2S) {
       if (MOD_KEY.length >= 12 && pk.modKey === MOD_KEY) memoryStore?.setMod(row.id);
       row = await store.byId(row.id);
     } else { s.send({ h: 'auth_fail', why: 'login_needed' }); return; }
-  } catch (e) { console.warn('[acc] error', (e as Error).message); s.send({ h: 'auth_fail', why: 'error' }); return; }
+  } catch (e) { console.warn('[acc] error', (e as Error).message); Bugs.server('kirjautuminen ' + pk.h + ': ' + String((e as Error).message).slice(0, 200), String((e as Error).stack ?? '').slice(0, 1500)); s.send({ h: 'auth_fail', why: 'error' }); return; }
   if (!row) return;
   const b = row.mod ? null : banFor(row.name, s.ip);
   if (b) { s.send({ h: 'kicked', why: 'ban', min: banMinutes(b) }); s.send({ h: 'auth_fail', why: 'banned' }); setTimeout(() => s.ws.close(4002, 'banned'), 200); return; }
@@ -223,7 +229,7 @@ async function authPacket(s: Session, pk: C2S) {
 /** the client's account after a change (role) */
 export async function sendProfile(s: Session) { if (!s.user || !s.prof) return; const r = await store.byId(s.user.id).catch(() => null); if (!r) return; s.prof = profileOf(r); s.user.mod = r.mod; s.user.rank = r.rank; s.send({ h: 'prof', p: clientProfile(s.prof) }); }
 const saveTimers = new WeakMap<Session, NodeJS.Timeout>();
-function saveSoon(s: Session) { if (saveTimers.has(s)) return; saveTimers.set(s, setTimeout(() => { saveTimers.delete(s); if (s.user && s.prof) void store.setSave(s.user.id, s.prof.save).catch(e => console.warn('[save]', e.message)); }, 3000)); }
+function saveSoon(s: Session) { if (saveTimers.has(s)) return; saveTimers.set(s, setTimeout(() => { saveTimers.delete(s); if (s.user && s.prof) void store.setSave(s.user.id, s.prof.save).catch(e => { console.warn('[save]', e.message); Bugs.server('tallennus epäonnistui: ' + String(e.message).slice(0, 200)); }); }, 3000)); }
 
 // bans survive restarts (database)
 void store.bans().then(list => { for (const b of list) if (b.name) bans.set(b.name.toLowerCase(), { until: b.until ? Date.parse(b.until) : -1, ip: b.ip ?? '' }); }).catch(e => console.warn('[bans]', e.message));
