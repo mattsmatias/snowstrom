@@ -15,6 +15,20 @@ const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) 
 const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTORY = 100;   // HISTORY: the room's latest messages, sent to who comes in
 /** valittavat asut (sama lista kuin pelin ISO.SKIN_LIST); ensimmäinen on oletus */
 export const SKINS = ['neulepaita', 'talvitakki', 'nahkatakki'];
+/** vaatekaapin oma hahmo: 'pd:<ihonväri 0–7>[.<paikka>=<vaate>…]'; vaatteet lisätään tähän, kun niiden kuvat ovat pelissä (sama lista kuin pelin ISO.PD.items) */
+export const PD_ITEMS: Record<'hair' | 'top' | 'bottom' | 'shoes', string[]> = { hair: [], top: [], bottom: [], shoes: [] };
+const PD_TONES = 8;
+export function lookOk(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > 120) return false;
+  if (SKINS.includes(v)) return true;
+  const m = /^pd:([0-9])((?:\.[a-z]+=[a-z0-9_]{1,24})*)$/.exec(v); if (!m || +m[1] >= PD_TONES) return false;
+  const seen = new Set<string>();
+  for (const part of m[2].split('.').slice(1)) {
+    const [slot, id] = part.split('=') as [keyof typeof PD_ITEMS, string];
+    if (!(slot in PD_ITEMS) || seen.has(slot) || !PD_ITEMS[slot].includes(id)) return false; seen.add(slot);
+  }
+  return true;
+}
 // who may rotate furniture: these account names (Fly secret PX_ADMINS, comma list, default "maestro") and moderators/admins
 const PX_ADMINS = (process.env.PX_ADMINS ?? 'maestro').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const canBuild = (s: Session) => !!s.user && (s.user.mod || PX_ADMINS.includes(s.user.name.toLowerCase()));
@@ -95,7 +109,7 @@ export class PixelRoom {
     if (this.users.size >= MAX_USERS) { s.send({ h: 'px_fail', why: 'full' }); return; }
     const sp = this.def.spawn, save = (s.prof?.save ?? {}) as Record<string, unknown>;
     const motto = typeof save.pxMotto === 'string' ? String(save.pxMotto).slice(0, MOTTO_MAX) : '';
-    const skin = typeof save.pxSkin === 'string' && SKINS.includes(save.pxSkin) ? save.pxSkin : SKINS[0];
+    const skin = lookOk(save.pxSkin) ? save.pxSkin : SKINS[0];
     // sama pelaaja toisella (vanhalla, puolikuolleella) yhteydellä: uusi korvaa vanhan hiljaa (px_join korvaa hahmon muilla),
     // ettei vanhan myöhempi poistuminen poista uutta hahmoa muiden näkymästä
     for (const [os, oo] of this.users) if (os !== s && oo.id === s.user.id) { this.users.delete(os); if (os.room === this) os.room = null; }
@@ -143,7 +157,7 @@ export class PixelRoom {
         o.motto = m; this.saveMotto(s, m); this.send({ h: 'px_motto', id: o.id, motto: m }, s); return;
       }
       case 'px_skin': {
-        if (!SKINS.includes(p.skin) || p.skin === o.skin) return;
+        if (!lookOk(p.skin) || p.skin === o.skin) return;
         if (now - (o.skinAt ?? 0) < 400) return;   // nuolien rämpytys: korkeintaan ~2 vaihtoa sekunnissa
         o.skinAt = now; o.skin = p.skin; this.saveSkin(s, p.skin); this.send({ h: 'px_skin', id: o.id, skin: p.skin }, s); return;
       }

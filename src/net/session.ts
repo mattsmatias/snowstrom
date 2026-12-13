@@ -142,7 +142,7 @@ export function parsePacket(raw: string): C2S | null {
     case 'px_typing': return typeof o.on === 'boolean' ? { h: 'px_typing', on: o.on } : null;
     case 'px_dir': return Number.isInteger(o.dir) && o.dir >= 0 && o.dir <= 7 ? { h: 'px_dir', dir: o.dir } : null;
     case 'px_motto': return str(o.text, 60) ? { h: 'px_motto', text: o.text } : null;
-    case 'px_skin': return str(o.skin, 24) ? { h: 'px_skin', skin: o.skin } : null;
+    case 'px_skin': return str(o.skin, 120) ? { h: 'px_skin', skin: o.skin } : null;
     case 'px_rot': return Number.isInteger(o.i) && num(o.i, 0, 500) ? { h: 'px_rot', i: o.i } : null;
     case 'ping': return num(o.t, 0, 1e15) ? { h: 'ping', t: o.t } : null;
     // bug log: game's own error reports (bounded strings) and staff reading / marking
