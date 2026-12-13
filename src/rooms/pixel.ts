@@ -13,7 +13,8 @@ const dirIndex = (dx: number, dy: number) => DIRS.findIndex(([x, y]) => x === Ma
 const PPS = Math.hypot(32, 16) / 0.5;
 const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) * 16) / PPS * 1000;
 const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTORY = 100;   // HISTORY: the room's latest messages, sent to who comes in
-const SKINS = ['neulepaita'];
+/** valittavat asut (sama lista kuin pelin ISO.SKIN_LIST); ensimmäinen on oletus */
+export const SKINS = ['neulepaita', 'talvitakki', 'nahkatakki'];
 // who may rotate furniture: these account names (Fly secret PX_ADMINS, comma list, default "maestro") and moderators/admins
 const PX_ADMINS = (process.env.PX_ADMINS ?? 'maestro').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const canBuild = (s: Session) => !!s.user && (s.user.mod || PX_ADMINS.includes(s.user.name.toLowerCase()));
@@ -25,7 +26,7 @@ export interface PixelRoomDef { id: string; name: string; heightmap: string[]; d
 export interface PixelFurni { i: number; id: string; x: number; y: number; rot: number; kind: 'exhibit' }
 export interface PixelChat { id: number; name: string; text: string; t: number }
 export interface PixelUser { id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number; nx?: number; ny?: number }
-interface Occ { s: Session; id: number; name: string; skin: string; motto: string; x: number; y: number; dir: number;
+interface Occ { s: Session; id: number; name: string; skin: string; skinAt?: number; motto: string; x: number; y: number; dir: number;
   step: { x: number; y: number; end: number } | null; goal: { x: number; y: number } | null; typing: number }
 
 type Pt = { x: number; y: number };
@@ -38,6 +39,8 @@ export class PixelRoom {
   readonly history: PixelChat[] = [];
   /** saves the player's motto (account data), set by the server */
   saveMotto: (s: Session, motto: string) => void = () => {};
+  /** saves the player's outfit (account data), set by the server */
+  saveSkin: (s: Session, skin: string) => void = () => {};
 
   constructor(readonly def: PixelRoomDef, furni: Omit<PixelFurni, 'i' | 'kind'>[]) {
     def.heightmap.forEach((row, y) => [...row].forEach((ch, x) => { if (/[0-9]/.test(ch)) this.tiles.add(x + ',' + y); }));
@@ -92,11 +95,12 @@ export class PixelRoom {
     if (this.users.size >= MAX_USERS) { s.send({ h: 'px_fail', why: 'full' }); return; }
     const sp = this.def.spawn, save = (s.prof?.save ?? {}) as Record<string, unknown>;
     const motto = typeof save.pxMotto === 'string' ? String(save.pxMotto).slice(0, MOTTO_MAX) : '';
+    const skin = typeof save.pxSkin === 'string' && SKINS.includes(save.pxSkin) ? save.pxSkin : SKINS[0];
     // sama pelaaja toisella (vanhalla, puolikuolleella) yhteydellä: uusi korvaa vanhan hiljaa (px_join korvaa hahmon muilla),
     // ettei vanhan myöhempi poistuminen poista uutta hahmoa muiden näkymästä
     for (const [os, oo] of this.users) if (os !== s && oo.id === s.user.id) { this.users.delete(os); if (os.room === this) os.room = null; }
     const old = this.users.get(s);
-    const o: Occ = old ?? { s, id: s.user.id, name: s.user.name, skin: SKINS[0], motto, x: sp.x, y: sp.y, dir: sp.dir, step: null, goal: null, typing: 0 };
+    const o: Occ = old ?? { s, id: s.user.id, name: s.user.name, skin, motto, x: sp.x, y: sp.y, dir: sp.dir, step: null, goal: null, typing: 0 };
     this.users.set(s, o); s.room = this;
     s.send({ h: 'px_room', room: this.def, furni: this.furni, me: o.id, users: [...this.users.values()].map(u => this.view(u)), history: this.history });
     this.send({ h: 'px_join', u: this.view(o) }, s);
@@ -137,6 +141,11 @@ export class PixelRoom {
         const m = String(p.text).normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f<>]/g, '').slice(0, MOTTO_MAX);
         if (m === o.motto) return;
         o.motto = m; this.saveMotto(s, m); this.send({ h: 'px_motto', id: o.id, motto: m }, s); return;
+      }
+      case 'px_skin': {
+        if (!SKINS.includes(p.skin) || p.skin === o.skin) return;
+        if (now - (o.skinAt ?? 0) < 400) return;   // nuolien rämpytys: korkeintaan ~2 vaihtoa sekunnissa
+        o.skinAt = now; o.skin = p.skin; this.saveSkin(s, p.skin); this.send({ h: 'px_skin', id: o.id, skin: p.skin }, s); return;
       }
       case 'px_rot': {
         const f = this.furni[p.i]; if (!f || !canBuild(s)) return;   // only the room's builders (Maestro, moderators)

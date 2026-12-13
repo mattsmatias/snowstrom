@@ -21,12 +21,13 @@ let registry = 'starting', registryUrl: unknown = null;                       //
 const checkRegistry = () => import('./db/items.js').then(m => m.registryCheck()).catch(e => 'error:' + (e?.constructor?.name === 'TlsConfigError' ? 'tls_config' : 'start')).then(r => { registry = r; console.log('[registry]', r); });
 void import('./db/items.js').then(m => { registryUrl = m.registryUrlShape(); }).catch(() => {});
 void checkRegistry(); setInterval(() => void checkRegistry(), 10 * 60_000).unref();
-const VERSION = '2026-12-13.b21';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
+const VERSION = '2026-12-14.b22';                // date of the build + running build number (earlier labels 2026-12-13.x / 14.1 were same-day builds)                // shown in /health: tells which server code is running
 const MOD_KEY = process.env.MOD_KEY ?? '';    // Fly secret: whoever logs in with it is a moderator
 const NAME = process.env.FLY_REGION ? `pixeltown-${process.env.FLY_REGION}` : 'pixeltown-local';
 
 const aula = makeAula();   // Pikselihuone (Pixeltown): the public room
 aula.saveMotto = (s, m) => { if (s.prof) { s.prof.save = { ...s.prof.save, pxMotto: m }; saveSoon(s); } };
+aula.saveSkin = (s, k) => { if (s.prof) { s.prof.save = { ...s.prof.save, pxSkin: k }; saveSoon(s); } };
 const sessions = new Set<Session>();
 const online = new Map<number, Session>();   // user id -> session
 const social = new Social(online, muted);

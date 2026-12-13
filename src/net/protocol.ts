@@ -12,6 +12,7 @@ export type C2S =
   | { h: 'bug_report'; kind: string; msg: string; detail?: string; page?: string; client?: string; room?: string }
   | { h: 'bug_list'; open: boolean }
   | { h: 'bug_mark'; id: number; status: string; open: boolean }
+  | { h: 'px_skin'; skin: string }
   | { h: 'px_enter' }
   | { h: 'px_sync' }
   | { h: 'px_walk'; x: number; y: number }
@@ -102,6 +103,7 @@ export type S2C =
   | { h: 'px_typing'; id: number; on: boolean }
   | { h: 'px_dir'; id: number; dir: number }
   | { h: 'px_motto'; id: number; motto: string }
+  | { h: 'px_skin'; id: number; skin: string }   // someone changed outfit
   | { h: 'px_rot'; i: number; rot: number }
   | { h: 'px_fail'; why: string }
   | { h: 'px_users'; users: import('../rooms/pixel.js').PixelUser[]; furni: { i: number; rot: number }[] }
