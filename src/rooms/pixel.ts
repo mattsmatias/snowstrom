@@ -16,10 +16,12 @@ const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTOR
 /** valittavat asut (sama lista kuin pelin ISO.SKIN_LIST); ensimmäinen on oletus */
 export const SKINS = ['neulepaita', 'talvitakki', 'nahkatakki'];
 /** vaatekaapin oma hahmo: 'pd:<ihonväri 0–7>[.<paikka>=<vaate>…]'; vaatteet lisätään tähän, kun niiden kuvat ovat pelissä (sama lista kuin pelin ISO.PD.items) */
-export const PD_ITEMS: Record<'hair' | 'top' | 'bottom' | 'shoes', string[]> = { hair: [], top: [], bottom: [], shoes: [] };
+export const PD_ITEMS: Record<'hair' | 'head' | 'top' | 'bottom' | 'shoes', string[]> = {
+  hair: ['sotkuinen_tukka'], head: ['valkoiset_aurinkolasit'], top: ['valkoinen_toppatakki'], bottom: ['valkoiset_cargohousut'], shoes: ['valkoiset_tennarit']
+};
 const PD_TONES = 8;
 export function lookOk(v: unknown): v is string {
-  if (typeof v !== 'string' || v.length > 120) return false;
+  if (typeof v !== 'string' || v.length > 240) return false;
   if (SKINS.includes(v)) return true;
   const m = /^pd:([0-9])((?:\.[a-z]+=[a-z0-9_]{1,24})*)$/.exec(v); if (!m || +m[1] >= PD_TONES) return false;
   const seen = new Set<string>();
