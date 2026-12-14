@@ -20,36 +20,37 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const tag = Date.now().toString(36).slice(-5);
 async function reg(n: string) { const c = await conn(); c.send({ h: 'acc_register', name: n, email: n.toLowerCase() + '@t.fi', pass: '123456', char: 'ruska' }); const a = await c.wait('auth_ok'); return { c, a }; }
 
+const X0 = 8, Y0 = 14;   // the lobby's test corner: spawn at X0,Y0+2, statue at X0+4,Y0
 const A = await reg('Aatu' + tag), B = await reg('Bea' + tag);
 A.c.send({ h: 'px_walk', x: 1, y: 1 }); await sleep(150); ok('no room before entering: walk ignored', !A.c.msgs.some(m => m.h.startsWith('px_')));
 A.c.send({ h: 'px_enter' }); const ra = await A.c.wait('px_room');
-ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 5 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
-ok('cat statue in the room', ra.furni.length === 1 && ra.furni[0].id === 'kissapatsas' && ra.furni[0].x === 4 && ra.furni[0].y === 0);
+ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 20 && ra.room.heightmap[0].length === 21 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
+ok('cat statue in the room', ra.furni.length === 1 && ra.furni[0].id === 'kissapatsas' && ra.furni[0].x === X0 + 4 && ra.furni[0].y === Y0);
 ok('cat statue is a public exhibit: no owner, no serial', ra.furni[0].kind === 'exhibit' && Object.keys(ra.furni[0]).sort().join() === 'i,id,kind,rot,x,y');
-ok('I am at the door', ra.users.length === 1 && ra.users[0].x === 0 && ra.users[0].y === 2 && ra.users[0].name === 'Aatu' + tag);
+ok('I am at the door', ra.users.length === 1 && ra.users[0].x === X0 && ra.users[0].y === Y0 + 2 && ra.users[0].name === 'Aatu' + tag);
 B.c.send({ h: 'px_enter' }); const rb = await B.c.wait('px_room');
 ok('second player sees the first', rb.users.length === 2 && rb.users.some((u: any) => u.id === A.a.user.id));
 const j = await A.c.wait('px_join'); ok('first player sees the second come in', j.u.id === B.a.user.id && j.u.name === 'Bea' + tag);
 
 // walking: the same steps to both, at Habbo speed
-const t0 = Date.now(); A.c.send({ h: 'px_walk', x: 3, y: 2 });
+const t0 = Date.now(); A.c.send({ h: 'px_walk', x: X0 + 3, y: Y0 + 2 });
 const s1a = await A.c.wait('px_step'), s1b = await B.c.wait('px_step');
-ok('step to both players', s1a.id === A.a.user.id && s1b.nx === 1 && s1b.ny === 2 && s1b.x === 0 && s1b.dir === 2, JSON.stringify(s1b));
-await B.c.wait('px_step', 2000, m => m.nx === 2); const s3 = await B.c.wait('px_step', 2000, m => m.nx === 3);
+ok('step to both players', s1a.id === A.a.user.id && s1b.nx === X0 + 1 && s1b.ny === Y0 + 2 && s1b.x === X0 + 0 && s1b.dir === 2, JSON.stringify(s1b));
+await B.c.wait('px_step', 2000, m => m.nx === X0 + 2); const s3 = await B.c.wait('px_step', 2000, m => m.nx === X0 + 3);
 const stop = await B.c.wait('px_stop', 2000); const took = Date.now() - t0;
-ok('three straight steps, then stop at 3,2', s3.nx === 3 && stop.x === 3 && stop.y === 2, JSON.stringify(stop));
+ok('three straight steps, then stop at 3,2', s3.nx === X0 + 3 && stop.x === X0 + 3 && stop.y === Y0 + 2, JSON.stringify(stop));
 ok('0.5 s per straight step', took >= 1450 && took < 1800, took + ' ms');
 // the statue blocks: a path round it, never onto it
-clear(A.c, B.c); A.c.send({ h: 'px_walk', x: 4, y: 0 }); const blocked = await A.c.wait('px_stop', 2000);
-ok('statue tile: no walking there', blocked.x === 3 && blocked.y === 2 && !A.c.msgs.some(m => m.h === 'px_step' && !m._used));
+clear(A.c, B.c); A.c.send({ h: 'px_walk', x: X0 + 4, y: Y0 + 0 }); const blocked = await A.c.wait('px_stop', 2000);
+ok('statue tile: no walking there', blocked.x === X0 + 3 && blocked.y === Y0 + 2 && !A.c.msgs.some(m => m.h === 'px_step' && !m._used));
 // other player in the way: walk round
-clear(A.c, B.c); B.c.send({ h: 'px_walk', x: 4, y: 2 });
-const bSteps: any[] = []; for (;;) { const m = await A.c.wait('px_step', 4000, x => x.id === B.a.user.id).catch(() => null); if (!m) break; bSteps.push(m); if (m.nx === 4 && m.ny === 2) break; }
-ok('walks round the other player', bSteps.length > 0 && !bSteps.some(m => m.nx === 3 && m.ny === 2) && bSteps.at(-1)?.nx === 4, bSteps.map(m => m.nx + ',' + m.ny).join(' '));
+clear(A.c, B.c); B.c.send({ h: 'px_walk', x: X0 + 4, y: Y0 + 2 });
+const bSteps: any[] = []; for (;;) { const m = await A.c.wait('px_step', 4000, x => x.id === B.a.user.id).catch(() => null); if (!m) break; bSteps.push(m); if (m.nx === X0 + 4 && m.ny === Y0 + 2) break; }
+ok('walks round the other player', bSteps.length > 0 && !bSteps.some(m => m.nx === X0 + 3 && m.ny === Y0 + 2) && bSteps.at(-1)?.nx === X0 + 4, bSteps.map(m => m.nx + ',' + m.ny).join(' '));
 await A.c.wait('px_stop', 3000, m => m.id === B.a.user.id);
 // new goal mid-walk: the step finishes, then the new route
-clear(A.c, B.c); A.c.send({ h: 'px_walk', x: 2, y: 4 }); await A.c.wait('px_step', 1000, m => m.id === A.a.user.id); A.c.send({ h: 'px_walk', x: 0, y: 2 });
-const st2 = await B.c.wait('px_stop', 6000, m => m.id === A.a.user.id); ok('new goal mid-walk', st2.x === 0 && st2.y === 2, JSON.stringify(st2));
+clear(A.c, B.c); A.c.send({ h: 'px_walk', x: X0 + 2, y: Y0 + 4 }); await A.c.wait('px_step', 1000, m => m.id === A.a.user.id); A.c.send({ h: 'px_walk', x: X0 + 0, y: Y0 + 2 });
+const st2 = await B.c.wait('px_stop', 6000, m => m.id === A.a.user.id); ok('new goal mid-walk', st2.x === X0 + 0 && st2.y === Y0 + 2, JSON.stringify(st2));
 
 // chat
 A.c.send({ h: 'px_typing', on: true }); const ty = await B.c.wait('px_typing'); ok('typing bubble to the other', ty.id === A.a.user.id && ty.on === true);
