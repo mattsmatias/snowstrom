@@ -13,8 +13,9 @@ const dirIndex = (dx: number, dy: number) => DIRS.findIndex(([x, y]) => x === Ma
 const PPS = Math.hypot(32, 16) / 0.5;
 const stepMs = (dx: number, dy: number) => Math.hypot((dx - dy) * 32, (dx + dy) * 16) / PPS * 1000;
 const CHAT_MAX = 100, MOTTO_MAX = 38, MAX_USERS = 25, TYPING_MS = 30_000, HISTORY = 100;   // HISTORY: the room's latest messages, sent to who comes in
-/** valittavat asut (sama lista kuin pelin ISO.SKIN_LIST); ensimmäinen on oletus */
-export const SKINS = ['neulepaita', 'talvitakki', 'nahkatakki'];
+/** valmiit asut poistettiin 12/2026: jokainen pelaaja on vaatekaapin oma hahmo. Oletus (myös niille, joilla oli valmis asu
+ *  tai ei vielä mitään) on perushahmo ilman vaatteita, ihonväri 2 (sama kuin pelin ISO.DEFAULT_LOOK) */
+export const DEFAULT_LOOK = 'pd:2';
 /** vaatekaapin oma hahmo: 'pd:<ihonväri 0–7>[.<paikka>=<vaate>…]'; vaatteet lisätään tähän, kun niiden kuvat ovat pelissä (sama lista kuin pelin ISO.PD.items) */
 export const PD_ITEMS: Record<'hair' | 'head' | 'top' | 'bottom' | 'shoes', string[]> = {
   hair: ['sotkuinen_tukka', 'vaalea_tukka'],
@@ -26,7 +27,6 @@ export const PD_ITEMS: Record<'hair' | 'head' | 'top' | 'bottom' | 'shoes', stri
 const PD_TONES = 8;
 export function lookOk(v: unknown): v is string {
   if (typeof v !== 'string' || v.length > 240) return false;
-  if (SKINS.includes(v)) return true;
   const m = /^pd:([0-9])((?:\.[a-z]+=[a-z0-9_]{1,24})*)$/.exec(v); if (!m || +m[1] >= PD_TONES) return false;
   const seen = new Set<string>();
   for (const part of m[2].split('.').slice(1)) {
@@ -115,7 +115,7 @@ export class PixelRoom {
     if (this.users.size >= MAX_USERS) { s.send({ h: 'px_fail', why: 'full' }); return; }
     const sp = this.def.spawn, save = (s.prof?.save ?? {}) as Record<string, unknown>;
     const motto = typeof save.pxMotto === 'string' ? String(save.pxMotto).slice(0, MOTTO_MAX) : '';
-    const skin = lookOk(save.pxSkin) ? save.pxSkin : SKINS[0];
+    const skin = lookOk(save.pxSkin) ? save.pxSkin : DEFAULT_LOOK;   // vanha valmis asu ei kelpaa -> perushahmo
     // sama pelaaja toisella (vanhalla, puolikuolleella) yhteydellä: uusi korvaa vanhan hiljaa (px_join korvaa hahmon muilla),
     // ettei vanhan myöhempi poistuminen poista uutta hahmoa muiden näkymästä
     for (const [os, oo] of this.users) if (os !== s && oo.id === s.user.id) { this.users.delete(os); if (os.room === this) os.room = null; }

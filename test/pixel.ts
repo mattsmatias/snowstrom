@@ -64,6 +64,11 @@ const C2 = await reg('Dora' + tag); C2.c.send({ h: 'px_enter' }); const rd = awa
 ok('newcomer gets the chat history', Array.isArray(rd.history) && rd.history.some((m: any) => m.text === 'Moi kaikki :D' && m.name === 'Aatu' + tag && m.t > 0), JSON.stringify(rd.history));
 ok('refused messages are not in the history', !rd.history.some((m: any) => /toinen|script/.test(m.text)));
 C2.c.ws.close(); await A.c.wait('px_left');
+// looks: no ready outfits any more; a newcomer is the plain own character (tone 2, no clothes)
+ok('newcomer is the plain own character', ra.users[0].skin === 'pd:2', ra.users[0].skin);
+A.c.send({ h: 'px_skin', skin: 'neulepaita' }); A.c.send({ h: 'px_skin', skin: 'pd:4.top=liekkicollege' });
+const sk = await B.c.wait('px_skin'); ok('ready outfit refused, own look accepted', sk.skin === 'pd:4.top=liekkicollege', sk.skin);
+await sleep(450);
 // motto, turning, furniture
 A.c.send({ h: 'px_motto', text: 'Pixeltown <3' }); const mo = await B.c.wait('px_motto'); ok('motto to others', mo.motto === 'Pixeltown 3' && mo.id === A.a.user.id, mo.motto);
 A.c.send({ h: 'px_dir', dir: 6 }); ok('turning to others', (await B.c.wait('px_dir')).dir === 6);
