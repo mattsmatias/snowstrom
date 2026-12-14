@@ -210,30 +210,21 @@ export class PixelRoom {
 
 /** the public room everyone enters first */
 export function makeAula() {
-  // the lobby picture (assets/rooms/aula2.png on the client): 19 × 17 tiles, the door in the left wall at y 10–13;
-  // players come in at the door
+  // the lobby picture (assets/rooms/aula2.png on the client): the walking grid is fitted to its floor, 9 × 8 tiles
+  // (136 × 68 px in the picture); the door is in the left wall at y 5, players come in there
   const def: PixelRoomDef = {
     id: 'aula', name: 'Aula',
     heightmap: [
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000',
-      '0000000000000000000'],
-    doors: [{ id: 'd1', wall: 'L0,12' }],
-    spawn: { x: 0, y: 12, dir: 2 },
+      '000000000',
+      '000000000',
+      '000000000',
+      '000000000',
+      '000000000',
+      '000000000',
+      '000000000',
+      '000000000'],
+    doors: [{ id: 'd1', wall: 'L0,5' }],
+    spawn: { x: 0, y: 5, dir: 2 },
   };
-  return new PixelRoom(def, [{ id: 'kissapatsas', x: 4, y: 10, rot: 0 }]);
+  return new PixelRoom(def, [{ id: 'kissapatsas', x: 4, y: 3, rot: 0 }]);
 }

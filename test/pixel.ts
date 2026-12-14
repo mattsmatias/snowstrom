@@ -20,11 +20,11 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const tag = Date.now().toString(36).slice(-5);
 async function reg(n: string) { const c = await conn(); c.send({ h: 'acc_register', name: n, email: n.toLowerCase() + '@t.fi', pass: '123456', char: 'ruska' }); const a = await c.wait('auth_ok'); return { c, a }; }
 
-const X0 = 0, Y0 = 10;   // the lobby's test corner: spawn at X0,Y0+2, statue at X0+4,Y0
+const X0 = 0, Y0 = 3;   // the lobby's test corner: spawn at X0,Y0+2, statue at X0+4,Y0
 const A = await reg('Aatu' + tag), B = await reg('Bea' + tag);
 A.c.send({ h: 'px_walk', x: 1, y: 1 }); await sleep(150); ok('no room before entering: walk ignored', !A.c.msgs.some(m => m.h.startsWith('px_')));
 A.c.send({ h: 'px_enter' }); const ra = await A.c.wait('px_room');
-ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 17 && ra.room.heightmap[0].length === 19 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
+ok('room arrives', ra.room.id === 'aula' && ra.room.heightmap.length === 8 && ra.room.heightmap[0].length === 9 && ra.me === A.a.user.id, JSON.stringify(ra.room.spawn));
 ok('cat statue in the room', ra.furni.length === 1 && ra.furni[0].id === 'kissapatsas' && ra.furni[0].x === X0 + 4 && ra.furni[0].y === Y0);
 ok('cat statue is a public exhibit: no owner, no serial', ra.furni[0].kind === 'exhibit' && Object.keys(ra.furni[0]).sort().join() === 'i,id,kind,rot,x,y');
 ok('I am at the door', ra.users.length === 1 && ra.users[0].x === X0 && ra.users[0].y === Y0 + 2 && ra.users[0].name === 'Aatu' + tag);
